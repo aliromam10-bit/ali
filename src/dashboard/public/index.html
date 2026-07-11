@@ -1,0 +1,532 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AlphaPulse — Trading Terminal</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap');
+  *,*::before,*::after{margin:0;padding:0;box-sizing:border-box}
+  body{font-family:'Inter',-apple-system,sans-serif;background:#050a15;color:#e2e8f0;min-height:100vh;font-size:14px}
+  ::-webkit-scrollbar{width:4px}
+  ::-webkit-scrollbar-track{background:#0a1628}
+  ::-webkit-scrollbar-thumb{background:#1e3a5f;border-radius:2px}
+  .topbar{display:flex;align-items:center;justify-content:space-between;padding:8px 20px;background:linear-gradient(135deg,#0a1628,#0d1f3c);border-bottom:1px solid rgba(56,189,248,.08);flex-shrink:0}
+  .logo{display:flex;align-items:center;gap:10px;font-size:1rem;font-weight:700;letter-spacing:-.02em}
+  .logo-icon{width:28px;height:28px;background:linear-gradient(135deg,#38bdf8,#818cf8);border-radius:7px;display:flex;align-items:center;justify-content:center;font-size:14px}
+  .topbar-right{display:flex;align-items:center;gap:12px}
+  .badge{font-size:.65rem;padding:2px 10px;border-radius:20px;font-weight:600;letter-spacing:.04em}
+  .badge-testnet{background:rgba(251,191,36,.12);color:#fbbf24;border:1px solid rgba(251,191,36,.2)}
+  .badge-live{background:rgba(52,211,153,.12);color:#34d399;border:1px solid rgba(52,211,153,.2)}
+  .badge-killed{background:rgba(248,113,113,.12);color:#f87171;border:1px solid rgba(248,113,113,.2)}
+  .badge-disconnected{background:rgba(148,163,184,.08);color:#64748b;border:1px solid rgba(148,163,184,.12)}
+  .btn{background:rgba(56,189,248,.06);border:1px solid rgba(56,189,248,.1);color:#94a3b8;padding:6px 14px;border-radius:6px;cursor:pointer;font-size:.7rem;font-weight:500;transition:all .2s;font-family:inherit}
+  .btn:hover{background:rgba(56,189,248,.12);color:#e2e8f0}
+  .btn-primary{background:#2563eb;border-color:#2563eb;color:#fff}
+  .btn-primary:hover{background:#3b82f6}
+  .btn-danger{background:rgba(248,113,113,.1);border-color:rgba(248,113,113,.2);color:#f87171}
+  .btn-danger:hover{background:rgba(248,113,113,.2)}
+  .layout{display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:10px;height:calc(100vh - 52px);overflow:hidden}
+  .panel{background:linear-gradient(180deg,#0a1628,#0d1f3c);border:1px solid rgba(56,189,248,.06);border-radius:10px;overflow:hidden;display:flex;flex-direction:column;min-height:0}
+  .panel-hdr{padding:10px 14px;border-bottom:1px solid rgba(56,189,248,.06);font-size:.65rem;font-weight:600;text-transform:uppercase;letter-spacing:.07em;color:#64748b;display:flex;align-items:center;justify-content:space-between;flex-shrink:0}
+  .panel-bdy{flex:1;overflow-y:auto;padding:10px 14px}
+  .panel-bdy:empty::after{content:'No data';display:block;text-align:center;padding:30px 0;color:#475569;font-size:.75rem}
+  .panel-bdy.feed-bdy{padding:6px 10px;font-size:.7rem;font-family:'JetBrains Mono',monospace;display:flex;flex-direction:column}
+  .feed-msg{padding:3px 6px;border-radius:3px;line-height:1.5;flex-shrink:0}
+  .feed-msg:hover{background:rgba(56,189,248,.04)}
+  .feed-time{color:#475569;margin-right:6px;flex-shrink:0;font-size:.6rem}
+  .feed-cat{display:inline-block;padding:0 5px;border-radius:3px;font-size:.6rem;font-weight:600;margin-right:6px;flex-shrink:0}
+  .feed-text{word-break:break-word}
+  .feed-wrap{overflow-y:auto;flex:1;min-height:0;scroll-behavior:smooth}
+  .feed-wrap:empty::after{content:'No messages yet — waiting for bot activity';display:block;text-align:center;padding:16px;color:#475569}
+  .empty-state{text-align:center;padding:30px 10px;color:#475569}
+  .empty-state .icon{font-size:1.5rem;margin-bottom:8px;opacity:.5}
+  .empty-state .msg{font-size:.7rem;color:#64748b}
+  .stat-card{background:rgba(56,189,248,.03);border:1px solid rgba(56,189,248,.06);border-radius:6px;padding:8px 10px}
+  .stat-label{font-size:.6rem;color:#64748b;text-transform:uppercase;letter-spacing:.04em;margin-bottom:2px}
+  .stat-value{font-family:'JetBrains Mono',monospace;font-size:.95rem;font-weight:600}
+  .stat-sub{font-size:.65rem;color:#475569;margin-top:1px}
+  .grid-2{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+  .grid-3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px}
+  .signal-badge{display:inline-block;padding:1px 8px;border-radius:4px;font-size:.6rem;font-weight:600}
+  .sig-buy{background:rgba(52,211,153,.12);color:#34d399;border:1px solid rgba(52,211,153,.2)}
+  .sig-sell{background:rgba(248,113,113,.12);color:#f87171;border:1px solid rgba(248,113,113,.2)}
+  .sig-hold{background:rgba(148,163,184,.06);color:#64748b;border:1px solid rgba(148,163,184,.1)}
+  .row{display:flex;align-items:center;gap:8px;padding:5px 0;border-bottom:1px solid rgba(56,189,248,.03)}
+  .row:last-child{border-bottom:none}
+  .row-label{flex:1;font-size:.7rem;color:#94a3b8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .row-val{font-family:'JetBrains Mono',monospace;font-size:.7rem;text-align:right;flex-shrink:0}
+  .detector-bar{height:3px;border-radius:2px;background:rgba(56,189,248,.04);margin-top:3px;overflow:hidden}
+  .detector-fill{height:100%;border-radius:2px;transition:width .5s}
+  /* Modal */
+  .modal-overlay{position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,.7);z-index:1000;display:none;align-items:center;justify-content:center}
+  .modal-overlay.open{display:flex}
+  .modal{background:#0d1f3c;border:1px solid rgba(56,189,248,.1);border-radius:12px;width:420px;max-width:90vw;padding:24px;box-shadow:0 20px 60px rgba(0,0,0,.5)}
+  .modal h2{font-size:.9rem;font-weight:600;margin-bottom:16px;color:#e2e8f0}
+  .form-group{margin-bottom:12px}
+  .form-group label{display:block;font-size:.7rem;color:#64748b;margin-bottom:4px;font-weight:500}
+  .form-group input,.form-group select{width:100%;padding:8px 10px;background:#0a1628;border:1px solid rgba(56,189,248,.1);border-radius:6px;color:#e2e8f0;font-size:.8rem;font-family:'JetBrains Mono',monospace;outline:none;transition:border-color .2s}
+  .form-group input:focus,.form-group select:focus{border-color:rgba(56,189,248,.4)}
+  .form-group select{font-family:inherit;cursor:pointer}
+  .form-row{display:flex;gap:8px}
+  .form-row .form-group{flex:1}
+  .modal-actions{display:flex;gap:8px;margin-top:16px;justify-content:flex-end}
+  .modal-actions .btn{padding:8px 20px;font-size:.75rem}
+  .toast{position:fixed;bottom:24px;right:24px;background:linear-gradient(135deg,#0a1628,#0d1f3c);border:1px solid rgba(56,189,248,.12);border-radius:8px;padding:12px 18px;display:none;font-size:.75rem;z-index:2000;box-shadow:0 8px 32px rgba(0,0,0,.4);max-width:360px}
+  .live-dot{width:6px;height:6px;border-radius:50%;display:inline-block;margin-right:4px;animation:pulse 2s infinite}
+  @keyframes pulse{0%,100%{opacity:1}50%{opacity:.3}}
+  .tx-green{color:#34d399}
+  .tx-red{color:#f87171}
+  .tx-yellow{color:#fbbf24}
+  .tx-muted{color:#64748b}
+  .tx-bold{font-weight:600}
+  .mono{font-family:'JetBrains Mono',monospace}
+  .fw-6{font-weight:600}
+  .mt-1{margin-top:4px}
+  .mt-2{margin-top:8px}
+  .mb-1{margin-bottom:4px}
+  .mb-2{margin-bottom:8px}
+  .flex{display:flex}
+  .flex-1{flex:1}
+  .gap-1{gap:4px}
+  .gap-2{gap:8px}
+  .items-center{align-items:center}
+  .text-center{text-align:center}
+  .text-right{text-align:right}
+  @media(max-width:768px){.layout{grid-template-columns:1fr;height:auto;overflow:visible}.panel{max-height:350px}}
+</style>
+</head>
+<body>
+<div class="topbar">
+  <div class="logo"><div class="logo-icon">⚡</div> AlphaPulse <span style="font-size:.6rem;color:#475569;font-weight:400;margin-left:2px;">terminal</span> <span class="badge badge-disconnected" id="modeBadge">—</span></div>
+  <div class="topbar-right">
+    <span class="mono" style="font-size:.65rem;color:#64748b;" id="clockText">--:--:--</span>
+    <span id="connectionStatus"><span class="live-dot" style="background:#64748b;"></span><span style="font-size:.7rem;color:#64748b;">Disconnected</span></span>
+    <button class="btn" id="settingsBtn">⚙ Settings</button>
+  </div>
+</div>
+
+<div class="layout">
+  <!-- Panel 1: Strategy Signals -->
+  <div class="panel">
+    <div class="panel-hdr"><span>📊 Strategy Signals</span> <span id="stratCount" style="font-weight:400;text-transform:none;letter-spacing:0;font-size:.7rem;color:#475569;">0 active</span></div>
+    <div class="panel-bdy" id="strategyPanel">
+      <div class="empty-state"><div class="icon">📡</div><div class="msg">No strategies active — check backend logs</div></div>
+    </div>
+  </div>
+
+  <!-- Panel 2: Live Market Data -->
+  <div class="panel">
+    <div class="panel-hdr"><span>📈 Live Market Data</span> <span id="marketLastUpdate" style="font-weight:400;text-transform:none;letter-spacing:0;font-size:.65rem;color:#475569;">—</span></div>
+    <div class="panel-bdy" id="marketPanel">
+      <div class="empty-state"><div class="icon">🔄</div><div class="msg">Not connected — waiting for market data</div></div>
+    </div>
+  </div>
+
+  <!-- Panel 3: Manipulation / Risk -->
+  <div class="panel">
+    <div class="panel-hdr"><span>🛡️ Manipulation &amp; Risk</span> <span id="riskOverall" style="font-weight:400;text-transform:none;letter-spacing:0;font-size:.7rem;">—</span></div>
+    <div class="panel-bdy" id="riskPanel">
+      <div class="empty-state"><div class="icon">🔍</div><div class="msg">Awaiting analysis — no data yet</div></div>
+    </div>
+  </div>
+
+  <!-- Panel 4: Connection / API -->
+  <div class="panel">
+    <div class="panel-hdr"><span>🔌 Connection</span> <span id="connStatusBadge" style="font-weight:400;text-transform:none;letter-spacing:0;font-size:.7rem;">—</span></div>
+    <div class="panel-bdy" id="connectionPanel">
+      <div class="empty-state"><div class="icon">🔑</div><div class="msg">No API key configured — open Settings to add one</div></div>
+    </div>
+  </div>
+
+  <!-- Panel 5: Bot Reasoning Feed -->
+  <div class="panel" style="grid-column:1/-1;">
+    <div class="panel-hdr">
+      <span>🧠 Bot Reasoning Feed</span>
+      <div style="display:flex;align-items:center;gap:6px;">
+        <select id="feedFilter" style="background:#0a1628;border:1px solid rgba(56,189,248,.1);border-radius:4px;color:#94a3b8;font-size:.6rem;padding:2px 6px;cursor:pointer;outline:none;font-family:inherit;">
+          <option value="ALL">ALL</option>
+          <option value="DATA">DATA</option>
+          <option value="STRATEGY">STRATEGY</option>
+          <option value="RISK">RISK</option>
+          <option value="MANIPULATION">MANIPULATION</option>
+          <option value="EXECUTION">EXECUTION</option>
+          <option value="BRAIN">BRAIN</option>
+          <option value="SYSTEM">SYSTEM</option>
+        </select>
+        <span id="feedCount" style="font-weight:400;text-transform:none;letter-spacing:0;font-size:.65rem;color:#475569;">0</span>
+      </div>
+    </div>
+    <div class="panel-bdy feed-bdy" id="feedPanel">
+      <div class="feed-wrap" id="feedWrap">
+        <div class="feed-msg" style="text-align:center;padding:16px;color:#475569;">No messages yet — waiting for bot activity</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Settings Modal -->
+<div class="modal-overlay" id="settingsModal">
+  <div class="modal">
+    <h2>⚙ API Configuration</h2>
+    <div class="form-group">
+      <label>Bybit API Key</label>
+      <input type="password" id="cfgApiKey" placeholder="Enter your API key" autocomplete="off">
+    </div>
+    <div class="form-group">
+      <label>API Secret</label>
+      <input type="password" id="cfgApiSecret" placeholder="Enter your API secret" autocomplete="off">
+    </div>
+    <div class="form-row">
+      <div class="form-group">
+        <label>Mode</label>
+        <select id="cfgMode"><option value="true">Testnet</option><option value="false">Live</option></select>
+      </div>
+      <div class="form-group">
+        <label>Current Key</label>
+        <input type="text" id="cfgCurrentKey" readonly style="color:#64748b;">
+      </div>
+    </div>
+    <div style="font-size:.65rem;color:#475569;padding:6px 0;">Changes saved to .env file. Restart bot for full effect.</div>
+    <div class="modal-actions">
+      <button class="btn" id="cfgCancel">Cancel</button>
+      <button class="btn btn-primary" id="cfgSave">Save &amp; Apply</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const WS_URL = `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}`;
+let ws = null;
+
+function connectWS() {
+  ws = new WebSocket(WS_URL);
+  ws.onmessage = (e) => { try { render(JSON.parse(e.data)); } catch {} };
+  ws.onclose = () => { setTimeout(connectWS, 2000); renderConnection(false); };
+  ws.onopen = () => renderConnection(true);
+}
+connectWS();
+fetch('/api/status').then(r => r.json()).then(render).catch(() => {});
+
+// Clock
+setInterval(() => { document.getElementById('clockText').textContent = new Date().toLocaleTimeString(); }, 1000);
+
+// Settings modal
+const modal = document.getElementById('settingsModal');
+document.getElementById('settingsBtn').addEventListener('click', () => {
+  fetch('/api/config').then(r => r.json()).then(cfg => {
+    document.getElementById('cfgCurrentKey').value = cfg.maskedKey || 'Not set';
+    document.getElementById('cfgMode').value = cfg.mode === 'live' ? 'false' : 'true';
+    modal.classList.add('open');
+  }).catch(() => { modal.classList.add('open'); });
+});
+document.getElementById('cfgCancel').addEventListener('click', () => modal.classList.remove('open'));
+modal.addEventListener('click', (e) => { if (e.target === modal) modal.classList.remove('open'); });
+document.getElementById('cfgSave').addEventListener('click', async () => {
+  const body = {
+    apiKey: document.getElementById('cfgApiKey').value,
+    apiSecret: document.getElementById('cfgApiSecret').value,
+    useTestnet: document.getElementById('cfgMode').value === 'true',
+  };
+  try {
+    const r = await fetch('/api/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const d = await r.json();
+    toast(d.message || 'Saved');
+    modal.classList.remove('open');
+    document.getElementById('cfgApiKey').value = '';
+    document.getElementById('cfgApiSecret').value = '';
+  } catch { toast('Failed to save'); }
+});
+
+// Kill switch
+document.addEventListener('click', (e) => {
+  if (e.target.id === 'killBtn' && confirm('Activate kill switch? All orders will be cancelled.')) {
+    fetch('/api/kill-switch', { method: 'POST' }).then(r => r.json()).then(d => toast(d.message)).catch(() => toast('Failed'));
+  }
+});
+
+function renderConnection(connected) {
+  const el = document.getElementById('connectionStatus');
+  el.innerHTML = connected
+    ? '<span class="live-dot" style="background:#34d399;"></span><span style="font-size:.7rem;color:#34d399;">Connected</span>'
+    : '<span class="live-dot" style="background:#f87171;"></span><span style="font-size:.7rem;color:#f87171;">Disconnected</span>';
+}
+
+let lastFeedLen = 0;
+let feedFilter = 'ALL';
+
+document.getElementById('feedFilter').addEventListener('change', function() {
+  feedFilter = this.value;
+  applyFeedFilter();
+});
+
+function applyFeedFilter() {
+  const wrap = document.getElementById('feedWrap');
+  const msgs = wrap.querySelectorAll('.feed-msg');
+  let visible = 0;
+  msgs.forEach(el => {
+    const cat = el.dataset.cat || 'SYSTEM';
+    const match = feedFilter === 'ALL' || cat === feedFilter;
+    el.style.display = match ? 'flex' : 'none';
+    if (match) visible++;
+  });
+  document.getElementById('feedCount').textContent = visible;
+}
+
+function render(d) {
+  if (!d) return;
+  renderTopbar(d);
+  renderStrategies(d);
+  renderMarketData(d);
+  renderRisk(d);
+  renderConnectionPanel(d);
+  renderFeed(d);
+}
+
+function renderTopbar(d) {
+  const badge = document.getElementById('modeBadge');
+  if (d.killSwitchActive) { badge.textContent = 'KILLED'; badge.className = 'badge badge-killed'; }
+  else if (d.connection?.mode === 'live') { badge.textContent = 'LIVE'; badge.className = 'badge badge-live'; }
+  else if (d.connection?.mode === 'demo') { badge.textContent = 'DEMO'; badge.className = 'badge badge-testnet'; }
+  else { badge.textContent = 'TESTNET'; badge.className = 'badge badge-testnet'; }
+}
+
+function renderStrategies(d) {
+  const panel = document.getElementById('strategyPanel');
+  const countEl = document.getElementById('stratCount');
+  const details = d.strategyDetails;
+  const record = d.latestAuditRecord;
+
+  if (!details || details.length === 0) {
+    countEl.textContent = '0 active';
+    panel.innerHTML = '<div class="empty-state"><div class="icon">📡</div><div class="msg">No strategies active — check backend logs</div></div>';
+    return;
+  }
+  countEl.textContent = details.length + ' active';
+
+  const buyScore = record ? ((record.buyScore || 0) * 100).toFixed(1) : '—';
+  const sellScore = record ? ((record.sellScore || 0) * 100).toFixed(1) : '—';
+  const threshold = record ? ((record.consensusThreshold || 0) * 100).toFixed(0) : '—';
+  const finalSig = record?.finalSignal?.type || 'NONE';
+  const sigClass = finalSig === 'BUY' ? 'sig-buy' : finalSig === 'SELL' ? 'sig-sell' : 'sig-hold';
+  const regime = record?.regime || '—';
+  const regimeColors = { trending_up: '#34d399', trending_down: '#f87171', ranging: '#fbbf24', volatile: '#a78bfa' };
+  const regimeIcons = { trending_up: '↑', trending_down: '↓', ranging: '↔', volatile: '⚡' };
+
+  let html = `<div class="grid-3 mb-2">
+    <div class="stat-card"><div class="stat-label">Buy</div><div class="stat-value tx-green">${buyScore}%</div></div>
+    <div class="stat-card"><div class="stat-label">Sell</div><div class="stat-value tx-red">${sellScore}%</div></div>
+    <div class="stat-card"><div class="stat-label">Threshold</div><div class="stat-value tx-yellow">${threshold}%</div></div>
+  </div>
+  <div class="flex gap-2 items-center mb-2" style="font-size:.7rem;">
+    <span class="signal-badge ${sigClass}" style="font-size:.7rem;padding:2px 10px;">${finalSig}</span>
+    <span style="color:${regimeColors[regime] || '#64748b'};">${regimeIcons[regime] || '?'} ${regime.replace('_',' ').toUpperCase()}</span>
+  </div>`;
+
+  details.forEach(s => {
+    const sv = s.vote === 'BUY' ? 'sig-buy tx-green' : s.vote === 'SELL' ? 'sig-sell tx-red' : 'sig-hold tx-muted';
+    html += `<div class="row">
+      <span class="row-label">${fmtName(s.name)}</span>
+      <span class="signal-badge ${sv}">${s.vote}</span>
+      <span class="row-val tx-muted" style="width:36px;">${s.weight.toFixed(2)}</span>
+    </div>`;
+  });
+  panel.innerHTML = html;
+}
+
+function renderMarketData(d) {
+  const panel = document.getElementById('marketPanel');
+  const updateEl = document.getElementById('marketLastUpdate');
+  const md = d.marketData;
+  const record = d.latestAuditRecord;
+
+  if (!md || (!md.currentPrice && !md.spread && !record)) {
+    updateEl.textContent = '—';
+    panel.innerHTML = '<div class="empty-state"><div class="icon">🔄</div><div class="msg">Not connected — waiting for market data</div></div>';
+    return;
+  }
+
+  const price = md.currentPrice != null ? `$${fmtPrice(md.currentPrice)}` : '—';
+  const spread = md.spreadPercent != null ? md.spreadPercent.toFixed(3) + '%' : '—';
+  const bidDepth = md.bidDepth != null ? md.bidDepth.toFixed(4) : '—';
+  const askDepth = md.askDepth != null ? md.askDepth.toFixed(4) : '—';
+  updateEl.textContent = md.lastUpdate ? new Date(md.lastUpdate).toLocaleTimeString() : '—';
+
+  panel.innerHTML = `<div class="grid-3 mb-2">
+    <div class="stat-card"><div class="stat-label">Price</div><div class="stat-value ${price !== '—' ? 'tx-green' : ''}">${price}</div></div>
+    <div class="stat-card"><div class="stat-label">Spread</div><div class="stat-value">${spread}</div></div>
+    <div class="stat-card"><div class="stat-label">Updated</div><div class="stat-value mono" style="font-size:.7rem;color:#64748b;">${updateEl.textContent}</div></div>
+  </div>
+  <div class="grid-2">
+    <div class="stat-card"><div class="stat-label">Bid Depth</div><div class="stat-value mono" style="font-size:.75rem;">${bidDepth}</div></div>
+    <div class="stat-card"><div class="stat-label">Ask Depth</div><div class="stat-value mono" style="font-size:.75rem;">${askDepth}</div></div>
+  </div>`;
+}
+
+function renderRisk(d) {
+  const panel = document.getElementById('riskPanel');
+  const overallEl = document.getElementById('riskOverall');
+  const report = d.latestManipulationReport;
+  const details = d.detectorDetails;
+
+  if (!report || !details || details.length === 0) {
+    overallEl.textContent = '—';
+    panel.innerHTML = '<div class="empty-state"><div class="icon">🔍</div><div class="msg">Awaiting analysis — no data yet</div></div>';
+    return;
+  }
+
+  const score = report.combinedRiskScore;
+  const threshold = 30;
+  const pass = report.pass;
+  const scoreColor = pass ? '#34d399' : score > 60 ? '#f87171' : '#fbbf24';
+  overallEl.innerHTML = `<span style="color:${scoreColor};font-weight:600;">${score} / ${threshold}${!pass ? ' ⚠' : ''}</span>`;
+
+  let triggered = details.filter(dd => dd.triggered);
+  let blockNote = !pass ? '<div class="stat-card" style="border-color:rgba(248,113,113,.2);background:rgba(248,113,113,.04);margin-bottom:8px;"><div class="stat-label" style="color:#f87171;">⚠ TRADING BLOCKED</div><div class="stat-value" style="color:#f87171;font-size:.7rem;">Manipulation risk exceeds safety threshold</div></div>' : '';
+
+  let html = blockNote;
+  html += `<div style="display:flex;gap:6px;margin-bottom:8px;">
+    <div class="stat-card" style="flex:1;"><div class="stat-label">Risk Score</div><div class="stat-value" style="color:${scoreColor};">${score}</div></div>
+    <div class="stat-card" style="flex:1;"><div class="stat-label">Threshold</div><div class="stat-value">${threshold}</div></div>
+    <div class="stat-card" style="flex:1;"><div class="stat-label">Detectors</div><div class="stat-value">${triggered.length}/${details.length}</div></div>
+  </div>`;
+
+  details.forEach(dd => {
+    const pct = Math.min(dd.score, 100);
+    const barColor = dd.score > 60 ? '#f87171' : dd.score > 20 ? '#fbbf24' : '#34d399';
+    const dotColor = dd.triggered ? (dd.score > 60 ? '#f87171' : '#fbbf24') : '#475569';
+    html += `<div class="row" style="padding:4px 0;">
+      <span style="width:6px;height:6px;border-radius:50%;background:${dotColor};flex-shrink:0;"></span>
+      <span class="row-label">${fmtName(dd.name)}</span>
+      <span class="row-val" style="width:28px;color:${barColor};">${dd.score}</span>
+    </div>
+    <div class="detector-bar"><div class="detector-fill" style="width:${pct}%;background:${barColor};"></div></div>`;
+  });
+  panel.innerHTML = html;
+}
+
+function renderConnectionPanel(d) {
+  const panel = document.getElementById('connectionPanel');
+  const badge = document.getElementById('connStatusBadge');
+  const conn = d.connection;
+
+  if (!conn || !conn.maskedKey) {
+    badge.textContent = 'Not configured';
+    panel.innerHTML = '<div class="empty-state"><div class="icon">🔑</div><div class="msg">No API key configured — open Settings to add one</div></div>';
+    return;
+  }
+
+  const hasKey = conn.maskedKey.length > 0;
+  const modeColor = conn.mode === 'live' ? '#f87171' : '#fbbf24';
+  const connectedAt = conn.connectedAt ? new Date(conn.connectedAt).toLocaleString() : '—';
+  badge.innerHTML = hasKey ? `<span style="color:#34d399;">✓ Configured</span>` : `<span style="color:#f87171;">✗ No key</span>`;
+
+  panel.innerHTML = `<div class="grid-2 mb-2">
+    <div class="stat-card"><div class="stat-label">API Key</div><div class="stat-value mono" style="font-size:.7rem;">${conn.maskedKey || 'Not set'}</div></div>
+    <div class="stat-card"><div class="stat-label">Mode</div><div class="stat-value" style="color:${modeColor};">${conn.mode.toUpperCase()}</div></div>
+    <div class="stat-card"><div class="stat-label">Connected</div><div class="stat-value mono" style="font-size:.65rem;color:#64748b;">${connectedAt}</div></div>
+    <div class="stat-card"><div class="stat-label">Strategies</div><div class="stat-value">${d.strategiesCount || 0}</div></div>
+  </div>
+  <div class="flex gap-2 mt-1">
+    <div style="flex:1;text-align:center;padding:8px;background:rgba(56,189,248,.03);border-radius:6px;">
+      <div class="stat-label">Balance</div><div class="stat-value" style="font-size:.8rem;">${d.balance ? '$' + d.balance.total.toFixed(2) : '—'}</div>
+    </div>
+    <div style="flex:1;text-align:center;padding:8px;background:rgba(56,189,248,.03);border-radius:6px;">
+      <div class="stat-label">Positions</div><div class="stat-value" style="font-size:.8rem;">${d.openPositions?.length || 0}</div>
+    </div>
+    <div style="flex:1;text-align:center;padding:8px;background:rgba(56,189,248,.03);border-radius:6px;">
+      <div class="stat-label">Daily P&L</div><div class="stat-value" style="font-size:.8rem;color:${(d.dailyPnl || 0) >= 0 ? '#34d399' : '#f87171'};">${d.dailyPnl ? (d.dailyPnl >= 0 ? '+' : '') + d.dailyPnl.toFixed(2) : '0.00'}</div>
+    </div>
+  </div>
+  <div style="margin-top:10px;padding-top:8px;border-top:1px solid rgba(56,189,248,.04);">
+    <button class="btn btn-danger" id="killBtn" style="width:100%;padding:8px;font-size:.75rem;" ${d.killSwitchActive ? 'disabled' : ''}>${d.killSwitchActive ? '⛔ Kill Switch Active' : '⛔ Kill Switch'}</button>
+  </div>`;
+
+  // Re-bind kill switch
+  document.getElementById('killBtn')?.addEventListener('click', async () => {
+    if (!confirm('Activate kill switch? All orders will be cancelled.')) return;
+    try { const r = await fetch('/api/kill-switch', { method: 'POST' }); const dd = await r.json(); toast(dd.message); } catch { toast('Failed'); }
+  });
+}
+
+const feedColors = {
+  DATA: { bg: 'rgba(56,189,248,.08)', text: '#38bdf8' },
+  STRATEGY: { bg: 'rgba(99,102,241,.08)', text: '#818cf8' },
+  RISK: { bg: 'rgba(251,191,36,.08)', text: '#fbbf24' },
+  MANIPULATION: { bg: 'rgba(248,113,113,.08)', text: '#f87171' },
+  EXECUTION: { bg: 'rgba(52,211,153,.08)', text: '#34d399' },
+  BRAIN: { bg: 'rgba(196,181,253,.08)', text: '#c4b5fd' },
+  SYSTEM: { bg: 'rgba(148,163,184,.08)', text: '#94a3b8' },
+};
+
+function renderFeed(d) {
+  const msgs = d.feedMessages;
+  if (!msgs || msgs.length === 0) {
+    if (lastFeedLen === 0) return;
+    return;
+  }
+  if (msgs.length === lastFeedLen) return;
+
+  const wrap = document.getElementById('feedWrap');
+  const existing = lastFeedLen;
+
+  // Only append new messages
+  for (let i = existing; i < msgs.length; i++) {
+    const m = msgs[i];
+    const col = feedColors[m.category] || feedColors.SYSTEM;
+    const t = new Date(m.timestamp);
+    const time = t.toLocaleTimeString();
+    const div = document.createElement('div');
+    div.className = 'feed-msg';
+    div.style.display = 'flex';
+    div.dataset.cat = m.category;
+    div.innerHTML = `<span class="feed-time">${time}</span><span class="feed-cat" style="background:${col.bg};color:${col.text};">${m.category}</span><span class="feed-text">${escapeHtml(m.text)}</span>`;
+    wrap.appendChild(div);
+  }
+
+  lastFeedLen = msgs.length;
+  applyFeedFilter();
+  wrap.scrollTop = wrap.scrollHeight;
+}
+
+function escapeHtml(s) {
+  const d = document.createElement('div');
+  d.textContent = s;
+  return d.innerHTML;
+}
+
+function fmtName(s) {
+  const map = {
+    ema_crossover:'EMA Cross', macd_crossover:'MACD Cross', adx_trend:'ADX Trend',
+    rsi_momentum:'RSI Momentum', stochastic_momentum:'Stochastic', roc_momentum:'ROC',
+    bollinger_reversion:'Bollinger®', vwap_reversion:'VWAP Rev', atr_breakout:'ATR Breakout',
+    volatility_contraction:'Vol Contract', obv_confirmation:'OBV Confirm',
+    volume_breakout:'Vol Breakout', multi_timeframe:'Multi-TF',
+    spoofing:'Spoofing', wash_trading:'Wash Trading', volume_spike:'Volume Spike',
+    low_liquidity:'Low Liquidity', pump_and_dump:'Pump & Dump', stop_hunting:'Stop Hunting',
+    spread_widening:'Spread Widening', funding_rate_spike:'Funding Rate Spike',
+    cross_exchange_divergence:'X-Exchange Divergence'
+  };
+  return map[s] || s;
+}
+
+function fmtPrice(n) {
+  if (n == null || isNaN(n)) return '—';
+  if (n >= 1000) return n.toFixed(2);
+  if (n >= 1) return n.toFixed(4);
+  if (n >= 0.01) return n.toFixed(6);
+  return n.toFixed(8);
+}
+
+function toast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.style.display = 'block';
+  setTimeout(() => { el.style.display = 'none'; }, 3000);
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,67 @@
+export interface StrategyWeight {
+  name: string;
+  weight: number;
+}
+
+export interface TradingConfig {
+  strategyWeights: StrategyWeight[];
+  consensusThreshold: number;
+  manipulationSafetyThreshold: number;
+  multiTimeframe: {
+    enabled: boolean;
+    lowerTimeframe: string;
+    middleTimeframe: string;
+    higherTimeframe: string;
+  };
+  manipulation: {
+    spoofingThreshold: number;
+    washTradeThreshold: number;
+    volumeSpikeMultiplier: number;
+    lowLiquidityDepthThreshold: number;
+    maxSpreadPercent: number;
+    pumpDumpVolumeMultiplier: number;
+    pumpDumpPricePercent: number;
+    stopHuntingWickPercent: number;
+    fundingRateSpikeThreshold: number;
+    crossExchangeDivergencePercent: number;
+    referenceExchange: string;
+  };
+}
+
+export const defaultTradingConfig: TradingConfig = {
+  strategyWeights: [
+    { name: 'ema_crossover', weight: 1.0 },
+    { name: 'macd_crossover', weight: 1.0 },
+    { name: 'adx_trend', weight: 0.8 },
+    { name: 'rsi_momentum', weight: 0.9 },
+    { name: 'stochastic_momentum', weight: 0.8 },
+    { name: 'roc_momentum', weight: 0.6 },
+    { name: 'bollinger_reversion', weight: 0.9 },
+    { name: 'vwap_reversion', weight: 0.7 },
+    { name: 'atr_breakout', weight: 0.8 },
+    { name: 'volatility_contraction', weight: 0.6 },
+    { name: 'obv_confirmation', weight: 0.7 },
+    { name: 'volume_breakout', weight: 0.8 },
+  ],
+  consensusThreshold: 0.6,
+  manipulationSafetyThreshold: 30,
+  multiTimeframe: {
+    enabled: true,
+    lowerTimeframe: '15m',
+    middleTimeframe: '1h',
+    higherTimeframe: '4h',
+  },
+  manipulation: {
+    spoofingThreshold: 5,
+    washTradeThreshold: 4,
+    volumeSpikeMultiplier: 3,
+    lowLiquidityDepthThreshold: 2,
+    maxSpreadPercent: 0.1,
+    pumpDumpVolumeMultiplier: 5,
+    pumpDumpPricePercent: 0.03,
+    stopHuntingWickPercent: 0.015,
+    fundingRateSpikeThreshold: 0.001,
+    crossExchangeDivergencePercent: 0.005,
+    referenceExchange: 'binance',
+  },
+};
