@@ -40,13 +40,13 @@ Copy `.env.example` to `.env` and fill in your credentials:
 |---|---|---|---|
 | `BYBIT_API_KEY` | Yes | — | Bybit API key |
 | `BYBIT_API_SECRET` | Yes | — | Bybit API secret |
-| `USE_TESTNET` | No | `true` | Set to `false` for live trading |
+| `USE_DEMO` | No | `true` | Set to `false` for live trading |
 | `LOG_LEVEL` | No | `info` | Winston log level (`debug`, `info`, `warn`, `error`) |
 
-### Testnet vs Live Mode
+### Demo vs Live Mode
 
-- **Testnet** (default): Set `USE_TESTNET=true` or leave unset. Use Bybit testnet credentials.
-- **Live mode**: Set `USE_TESTNET=false`. The config validator will refuse to start unless conservative risk limits are configured:
+- **Demo** (default): Set `USE_DEMO=true` or leave unset. Use Bybit Demo Trading API credentials.
+- **Live mode**: Set `USE_DEMO=false`. The config validator will refuse to start unless conservative risk limits are configured:
   - `defaultStopLossPercent` between 0.5% and 5%
   - `maxRiskPerTrade` between 0.01% and 2%
   - `maxDailyLoss` between 0.1% and 10%

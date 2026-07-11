@@ -17,7 +17,7 @@
   .logo-icon{width:28px;height:28px;background:linear-gradient(135deg,#38bdf8,#818cf8);border-radius:7px;display:flex;align-items:center;justify-content:center;font-size:14px}
   .topbar-right{display:flex;align-items:center;gap:12px}
   .badge{font-size:.65rem;padding:2px 10px;border-radius:20px;font-weight:600;letter-spacing:.04em}
-  .badge-testnet{background:rgba(251,191,36,.12);color:#fbbf24;border:1px solid rgba(251,191,36,.2)}
+  .badge-demo{background:rgba(251,191,36,.12);color:#fbbf24;border:1px solid rgba(251,191,36,.2)}
   .badge-live{background:rgba(52,211,153,.12);color:#34d399;border:1px solid rgba(52,211,153,.2)}
   .badge-killed{background:rgba(248,113,113,.12);color:#f87171;border:1px solid rgba(248,113,113,.2)}
   .badge-disconnected{background:rgba(148,163,184,.08);color:#64748b;border:1px solid rgba(148,163,184,.12)}
@@ -181,7 +181,7 @@
     <div class="form-row">
       <div class="form-group">
         <label>Mode</label>
-        <select id="cfgMode"><option value="true">Testnet</option><option value="false">Live</option></select>
+        <select id="cfgMode"><option value="true">Demo</option><option value="false">Live</option></select>
       </div>
       <div class="form-group">
         <label>Current Key</label>
@@ -227,15 +227,16 @@ document.getElementById('cfgCancel').addEventListener('click', () => modal.class
 modal.addEventListener('click', (e) => { if (e.target === modal) modal.classList.remove('open'); });
 document.getElementById('cfgSave').addEventListener('click', async () => {
   const body = {
-    apiKey: document.getElementById('cfgApiKey').value,
-    apiSecret: document.getElementById('cfgApiSecret').value,
-    useTestnet: document.getElementById('cfgMode').value === 'true',
+    apiKey: document.getElementById('cfgApiKey').value.trim(),
+    apiSecret: document.getElementById('cfgApiSecret').value.trim(),
+    useDemo: document.getElementById('cfgMode').value === 'true',
   };
   try {
     const r = await fetch('/api/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     const d = await r.json();
+    if (!r.ok || d.success === false) { toast(d.message || 'Failed to save'); return; }
     toast(d.message || 'Saved');
-    modal.classList.remove('open');
+    if (d.maskedKey) document.getElementById('cfgCurrentKey').value = d.maskedKey;
     document.getElementById('cfgApiKey').value = '';
     document.getElementById('cfgApiSecret').value = '';
   } catch { toast('Failed to save'); }
@@ -290,8 +291,7 @@ function renderTopbar(d) {
   const badge = document.getElementById('modeBadge');
   if (d.killSwitchActive) { badge.textContent = 'KILLED'; badge.className = 'badge badge-killed'; }
   else if (d.connection?.mode === 'live') { badge.textContent = 'LIVE'; badge.className = 'badge badge-live'; }
-  else if (d.connection?.mode === 'demo') { badge.textContent = 'DEMO'; badge.className = 'badge badge-testnet'; }
-  else { badge.textContent = 'TESTNET'; badge.className = 'badge badge-testnet'; }
+  else { badge.textContent = 'DEMO'; badge.className = 'badge badge-demo'; }
 }
 
 function renderStrategies(d) {
@@ -442,8 +442,30 @@ function renderConnectionPanel(d) {
     </div>
   </div>
   <div style="margin-top:10px;padding-top:8px;border-top:1px solid rgba(56,189,248,.04);">
+    <div class="stat-label" style="margin-bottom:6px;">Manual Trade (BTC/USDT market)</div>
+    <div class="flex gap-2" style="margin-bottom:8px;">
+      <input type="number" id="manualAmount" value="0.001" step="0.001" min="0" style="flex:1;padding:8px;font-size:.75rem;background:rgba(15,23,42,.6);border:1px solid rgba(56,189,248,.1);border-radius:6px;color:#e2e8f0;" placeholder="Amount (BTC)">
+    </div>
+    <div class="flex gap-2" style="margin-bottom:10px;">
+      <button class="btn" id="manualBuyBtn" style="flex:1;padding:8px;font-size:.75rem;background:rgba(52,211,153,.12);color:#34d399;border:1px solid rgba(52,211,153,.3);" ${d.killSwitchActive ? 'disabled' : ''}>⚡ BUY</button>
+      <button class="btn" id="manualSellBtn" style="flex:1;padding:8px;font-size:.75rem;background:rgba(248,113,113,.12);color:#f87171;border:1px solid rgba(248,113,113,.3);" ${d.killSwitchActive ? 'disabled' : ''}>⚡ SELL</button>
+    </div>
     <button class="btn btn-danger" id="killBtn" style="width:100%;padding:8px;font-size:.75rem;" ${d.killSwitchActive ? 'disabled' : ''}>${d.killSwitchActive ? '⛔ Kill Switch Active' : '⛔ Kill Switch'}</button>
   </div>`;
+
+  // Manual trade buttons
+  async function manualTrade(side) {
+    const amount = parseFloat(document.getElementById('manualAmount').value);
+    if (!amount || amount <= 0) { toast('Enter a valid amount'); return; }
+    if (!confirm(`Open ${side} market order for ${amount} BTC/USDT?`)) return;
+    try {
+      const r = await fetch('/api/manual-trade', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ side, amount, symbol: 'BTC/USDT' }) });
+      const dd = await r.json();
+      toast(dd.message || (dd.success ? 'Trade opened' : 'Failed'));
+    } catch { toast('Failed'); }
+  }
+  document.getElementById('manualBuyBtn')?.addEventListener('click', () => manualTrade('BUY'));
+  document.getElementById('manualSellBtn')?.addEventListener('click', () => manualTrade('SELL'));
 
   // Re-bind kill switch
   document.getElementById('killBtn')?.addEventListener('click', async () => {

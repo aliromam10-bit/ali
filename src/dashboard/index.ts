@@ -4,6 +4,7 @@ import path from 'path';
 import express from 'express';
 import { WebSocketServer, WebSocket } from 'ws';
 import { type BybitConnector } from '../exchange';
+import { loadConfig } from '../config';
 import { type MarketDataModule } from '../data';
 import { type StrategyEngine } from '../strategy/engine';
 import { type RiskManager } from '../risk/index';
@@ -109,6 +110,7 @@ export class DashboardServer {
 
     this.app.get('/api/status', (_req, res) => this.handleStatus(res));
     this.app.post('/api/kill-switch', (_req, res) => this.handleKillSwitch(res));
+    this.app.post('/api/manual-trade', (req, res) => this.handleManualTrade(req, res));
     this.app.post('/api/signal', (req, res) => this.handleSignal(req.body, res));
     this.app.get('/api/config', (_req, res) => this.handleGetConfig(res));
     this.app.post('/api/config', (req, res) => this.handleSaveConfig(req, res));
@@ -157,9 +159,8 @@ export class DashboardServer {
   }
 
   private getConnectionInfo(): ConnectionInfo {
-    const isDemo = process.env.USE_DEMO === 'true';
-    const isTestnet = process.env.USE_TESTNET !== 'false' && !isDemo;
-    const mode = isDemo ? 'demo' : isTestnet ? 'testnet' : 'live';
+    const isDemo = process.env.USE_DEMO !== 'false';
+    const mode = isDemo ? 'demo' : 'live';
     return {
       mode,
       maskedKey: maskApiKey(process.env.BYBIT_API_KEY ?? ''),
@@ -241,13 +242,24 @@ export class DashboardServer {
     let balanceData: DashboardData['balance'] = null;
     try {
       const bal = await this.connector.fetchBalance();
-      const usdt = bal.USDT;
-      if (usdt) {
+      const account = (bal.info as any)?.result?.list?.[0];
+      if (account?.totalMarginBalance != null) {
+        const total = Number(account.totalMarginBalance);
+        const free = Number(account.totalAvailableBalance ?? account.totalMarginBalance);
         balanceData = {
-          total: (usdt.free ?? 0) + (usdt.used ?? 0),
-          free: usdt.free ?? 0,
-          used: usdt.used ?? 0,
+          total: +total.toFixed(4),
+          free: +free.toFixed(4),
+          used: +(total - free).toFixed(4),
         };
+      } else {
+        const usdt = bal.USDT;
+        if (usdt) {
+          balanceData = {
+            total: (usdt.free ?? 0) + (usdt.used ?? 0),
+            free: usdt.free ?? 0,
+            used: usdt.used ?? 0,
+          };
+        }
       }
     } catch (err) {
       const e = err as Error & { constructor?: { name?: string } };
@@ -255,7 +267,7 @@ export class DashboardServer {
       if (e.message?.includes('API key is invalid') || e.message?.includes('10003')) {
         ReasoningFeed.getInstance().push(
           'SYSTEM',
-          '❌ API key is invalid — go to https://testnet.bybit.com, create a new API key, and update in Settings',
+          '❌ API key is invalid — go to https://www.bybit.com/en/help-center/article/How-to-create-a-Demo-Trading-Account, create a new Demo Trading API key, and update in Settings',
         );
       } else if (e.message?.includes('AuthenticationError')) {
         ReasoningFeed.getInstance().push('SYSTEM', `❌ Authentication failed — ${e.message}`);
@@ -309,31 +321,38 @@ export class DashboardServer {
 
   private handleSaveConfig(req: express.Request, res: express.Response): void {
     try {
-      const { apiKey, apiSecret, useTestnet } = req.body;
+      const { apiKey, apiSecret, useDemo } = req.body;
       const envPath = path.join(__dirname, '..', '..', '.env');
       let envContent = '';
       if (fs.existsSync(envPath)) {
         envContent = fs.readFileSync(envPath, 'utf8');
       }
+      const newKey = typeof apiKey === 'string' ? apiKey.trim() : '';
+      const newSecret = typeof apiSecret === 'string' ? apiSecret.trim() : '';
       const lines = envContent.split('\n').filter((l) => {
         const trimmed = l.trim();
-        if (trimmed.startsWith('BYBIT_API_KEY=')) return false;
-        if (trimmed.startsWith('BYBIT_API_SECRET=')) return false;
+        if (newKey && trimmed.startsWith('BYBIT_API_KEY=')) return false;
+        if (newSecret && trimmed.startsWith('BYBIT_API_SECRET=')) return false;
         if (trimmed.startsWith('USE_TESTNET=')) return false;
+        if (trimmed.startsWith('USE_DEMO=')) return false;
         return true;
       });
-      if (apiKey) lines.push(`BYBIT_API_KEY=${apiKey}`);
-      if (apiSecret) lines.push(`BYBIT_API_SECRET=${apiSecret}`);
-      lines.push(`USE_TESTNET=${useTestnet !== false}`);
-      fs.writeFileSync(envPath, lines.join('\n') + '\n');
-      process.env.BYBIT_API_KEY = apiKey ?? process.env.BYBIT_API_KEY;
-      process.env.BYBIT_API_SECRET = apiSecret ?? process.env.BYBIT_API_SECRET;
-      process.env.USE_TESTNET = useTestnet !== false ? 'true' : 'false';
-      logger.info('Configuration saved to .env');
+      if (newKey) lines.push(`BYBIT_API_KEY=${newKey}`);
+      if (newSecret) lines.push(`BYBIT_API_SECRET=${newSecret}`);
+      lines.push(`USE_DEMO=${useDemo !== false}`);
+      const cleaned = lines.filter((l, i) => !(l.trim() === '' && lines[i + 1]?.trim() === ''));
+      fs.writeFileSync(envPath, cleaned.join('\n').replace(/\n+$/, '') + '\n');
+      if (newKey) process.env.BYBIT_API_KEY = newKey;
+      if (newSecret) process.env.BYBIT_API_SECRET = newSecret;
+      process.env.USE_DEMO = useDemo !== false ? 'true' : 'false';
+      this.connector.reconnect(loadConfig());
+      logger.info('Configuration saved to .env and connection refreshed');
       this.lastConnectedAt = new Date().toISOString();
       res.json({
         success: true,
-        message: 'Configuration saved. Restart the bot for changes to take full effect.',
+        message: 'Configuration saved and applied.',
+        maskedKey: maskApiKey(process.env.BYBIT_API_KEY ?? ''),
+        mode: process.env.USE_DEMO !== 'false' ? 'demo' : 'live',
       });
     } catch (err) {
       logger.error('Failed to save config', { error: (err as Error).message });
@@ -345,6 +364,32 @@ export class DashboardServer {
     this.executor.killSwitch();
     this.executor.cancelAllOpenOrders();
     res.json({ success: true, message: 'Kill-switch activated' });
+  }
+
+  private async handleManualTrade(
+    req: express.Request,
+    res: express.Response,
+  ): Promise<void> {
+    const { side, amount, symbol } = req.body as {
+      side?: string;
+      amount?: number;
+      symbol?: string;
+    };
+    const tradeSide = side === 'SELL' ? 'SELL' : 'BUY';
+    const tradeSymbol = symbol || 'BTC/USDT';
+    const tradeAmount = Number(amount);
+
+    if (!tradeAmount || tradeAmount <= 0) {
+      res.status(400).json({ success: false, message: 'Invalid amount' });
+      return;
+    }
+
+    const result = await this.executor.manualMarketOrder(tradeSymbol, tradeSide, tradeAmount);
+    if (result.success) {
+      res.json({ success: true, message: `Trade opened: ${tradeSide} ${tradeAmount} ${tradeSymbol}` });
+    } else {
+      res.status(500).json({ success: false, message: result.error ?? 'Trade failed' });
+    }
   }
 
   private handleSignal(body: Record<string, unknown>, res: express.Response): void {

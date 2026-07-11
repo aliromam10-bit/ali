@@ -34,7 +34,7 @@ async function main() {
   validateAndExitOnFailure(config, defaultRiskConfig);
 
   logger.info('AlphaPulse starting...', {
-    testnet: config.bybit.testnet,
+    demo: config.bybit.demo,
     nodeEnv: process.env.NODE_ENV ?? 'development',
     strategies: tradingConfig.strategyWeights.length,
     consensusThreshold: tradingConfig.consensusThreshold,
@@ -66,7 +66,7 @@ async function main() {
 
   ReasoningFeed.getInstance().push(
     'SYSTEM',
-    `🚀 AlphaPulse started — mode: ${config.bybit.testnet ? 'TESTNET' : 'LIVE'}, ${strategies.length} strategies loaded, threshold ${(tradingConfig.consensusThreshold * 100).toFixed(0)}%`,
+    `🚀 AlphaPulse started — mode: ${config.bybit.demo ? 'DEMO' : 'LIVE'}, ${strategies.length} strategies loaded, threshold ${(tradingConfig.consensusThreshold * 100).toFixed(0)}%`,
   );
 
   dashboard.setMarketDataModule(marketData);

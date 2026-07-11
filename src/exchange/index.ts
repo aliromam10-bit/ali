@@ -59,7 +59,11 @@ export class BybitConnector {
   private exchange: BybitExchange;
 
   constructor(config: AppConfig) {
-    this.exchange = new ccxt.bybit({
+    this.exchange = this.build(config);
+  }
+
+  private build(config: AppConfig): BybitExchange {
+    const exchange = new ccxt.bybit({
       apiKey: config.bybit.apiKey,
       secret: config.bybit.apiSecret,
       enableRateLimit: true,
@@ -69,10 +73,14 @@ export class BybitConnector {
     }) as BybitExchange;
 
     if (config.bybit.demo) {
-      this.exchange.enableDemoTrading(true);
-    } else if (config.bybit.testnet) {
-      this.exchange.setSandboxMode(true);
+      exchange.enableDemoTrading(true);
     }
+
+    return exchange;
+  }
+
+  reconnect(config: AppConfig): void {
+    this.exchange = this.build(config);
   }
 
   async fetchBalance(): Promise<Balances> {

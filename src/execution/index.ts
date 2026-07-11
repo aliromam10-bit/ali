@@ -62,6 +62,44 @@ export class OrderExecutor {
     return this.killed;
   }
 
+  async manualMarketOrder(
+    symbol: string,
+    side: 'BUY' | 'SELL',
+    amount: number,
+  ): Promise<{ success: boolean; orderId?: string; error?: string }> {
+    if (this.killed) {
+      this.feed.push('EXECUTION', `⛔ Manual ${side} ${symbol} blocked — kill switch active`, symbol);
+      return { success: false, error: 'kill-switch is active' };
+    }
+
+    if (!amount || amount <= 0) {
+      return { success: false, error: 'invalid amount' };
+    }
+
+    try {
+      const order = await this.connector.placeOrder(
+        symbol,
+        'market',
+        side.toLowerCase(),
+        amount,
+        undefined,
+        { createMarketBuyOrderRequiresPrice: false },
+      );
+      this.feed.push(
+        'EXECUTION',
+        `⚡ Manual trade opened: ${side} ${amount} ${symbol} (market) — order ${order.id ?? 'n/a'}`,
+        symbol,
+      );
+      logger.info('Manual market order placed', { symbol, side, amount, orderId: order.id });
+      return { success: true, orderId: order.id };
+    } catch (err) {
+      const msg = (err as Error).message;
+      this.feed.push('EXECUTION', `❌ Manual ${side} ${symbol} failed — ${msg}`, symbol);
+      logger.error('Manual market order failed', { symbol, side, amount, error: msg });
+      return { success: false, error: msg };
+    }
+  }
+
   async cancelAllOpenOrders(symbol?: string): Promise<void> {
     try {
       const openOrders = await this.connector.fetchOpenOrders(symbol);

@@ -18,7 +18,7 @@ export function validateConfig(config: AppConfig, riskConfig: RiskConfig): Valid
     errors.push('BYBIT_API_SECRET is not set');
   }
 
-  if (!config.bybit.testnet && !config.bybit.demo) {
+  if (!config.bybit.demo) {
     if (riskConfig.defaultStopLossPercent < 0.005) {
       errors.push(
         `LIVE MODE: defaultStopLossPercent must be at least 0.5% (got ${riskConfig.defaultStopLossPercent * 100}%)`,
@@ -68,11 +68,11 @@ export function validateAndExitOnFailure(config?: AppConfig, riskConfig?: RiskCo
     for (const err of result.errors) {
       logger.error(`  - ${err}`);
     }
-    if (!cfg.bybit.testnet && !cfg.bybit.demo) {
+    if (!cfg.bybit.demo) {
       logger.error('Refusing to start in LIVE mode with invalid configuration');
       process.exit(1);
     } else {
-      logger.warn('Running in testnet/demo mode — continuing despite configuration warnings');
+      logger.warn('Running in demo mode — continuing despite configuration warnings');
     }
   } else {
     logger.info('Configuration validation passed');
