@@ -31,7 +31,7 @@ export class RsiMeanReversionStrategy implements IStrategy {
         symbol,
         timestamp: Date.now(),
         strategy: this.name,
-        confidence: Math.max(0, 1 - currentRsi / this.oversold),
+        confidence: Math.min(1, Math.max(0, 1 - currentRsi / this.oversold) * 3),
         metadata: { rsi: currentRsi, threshold: this.oversold, regime: 'oversold' },
         reason: `RSI crossed above oversold (was ${prevRsi.toFixed(1)}, now ${currentRsi.toFixed(1)})`,
       };
@@ -43,7 +43,7 @@ export class RsiMeanReversionStrategy implements IStrategy {
         symbol,
         timestamp: Date.now(),
         strategy: this.name,
-        confidence: Math.max(0, currentRsi / this.overbought - 1),
+        confidence: Math.min(1, Math.max(0, currentRsi / this.overbought - 1) * 3),
         metadata: { rsi: currentRsi, threshold: this.overbought, regime: 'overbought' },
         reason: `RSI crossed below overbought (was ${prevRsi.toFixed(1)}, now ${currentRsi.toFixed(1)})`,
       };

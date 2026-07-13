@@ -120,7 +120,7 @@ export class BacktestEngine {
 
       const entryPrice = currentCandle.close;
       const stopLoss = this.computeStopLoss(voteResult.signal.type, entryPrice);
-      const takeProfit = this.computeTakeProfit(entryPrice, stopLoss);
+      const takeProfit = this.computeTakeProfit(voteResult.signal.type, entryPrice, stopLoss);
       const riskAmount = balance * this.config.riskConfig.maxRiskPerTrade;
       const priceDistance = Math.abs(entryPrice - stopLoss);
       const positionSize = priceDistance > 0 ? riskAmount / priceDistance : 0;
@@ -206,8 +206,9 @@ export class BacktestEngine {
     return side === 'BUY' ? entryPrice * (1 - slPercent) : entryPrice * (1 + slPercent);
   }
 
-  private computeTakeProfit(entryPrice: number, stopLoss: number): number {
+  private computeTakeProfit(side: string, entryPrice: number, stopLoss: number): number {
     const riskDistance = Math.abs(entryPrice - stopLoss) / entryPrice;
-    return entryPrice * (1 + riskDistance * 2);
+    const tpDistance = riskDistance * 2;
+    return side === 'BUY' ? entryPrice * (1 + tpDistance) : entryPrice * (1 - tpDistance);
   }
 }

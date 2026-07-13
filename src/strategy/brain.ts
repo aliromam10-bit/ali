@@ -63,7 +63,7 @@ export class Brain {
       'multi_timeframe',
     ];
     const meanReversion = [
-      'rsi_momentum',
+      'rsi_mean_reversion',
       'bollinger_reversion',
       'vwap_reversion',
       'stochastic_momentum',

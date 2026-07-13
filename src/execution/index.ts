@@ -109,9 +109,9 @@ export class OrderExecutor {
       }
       await Promise.all(
         openOrders.map((o) => {
-          const id = o.id ?? '';
+          if (!o.id) return Promise.resolve();
           const sym = o.symbol ?? symbol;
-          return this.connector.cancelOrder(id, sym);
+          return this.connector.cancelOrder(o.id, sym);
         }),
       );
       logger.info('All open orders cancelled', { count: openOrders.length });
@@ -332,7 +332,17 @@ export class OrderExecutor {
         const orders = await this.connector.fetchOpenOrders(symbol);
         const stillOpen = orders.some((o) => o.id !== undefined && o.id === orderId);
 
-        if (!stillOpen) return { filled: true };
+        if (!stillOpen) {
+          // Order left openOrders — check if it was filled or cancelled
+          try {
+            const fetched = await (this.connector as any).exchange.fetchOrder(orderId, symbol);
+            if (fetched.status === 'closed' || fetched.filled > 0) return { filled: true };
+          } catch {
+            // fallback: assume filled if gone from open orders
+            return { filled: true };
+          }
+          return { filled: false };
+        }
       } catch {
         continue;
       }

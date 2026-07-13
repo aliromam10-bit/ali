@@ -38,13 +38,15 @@ export class BollingerReversionStrategy implements IStrategy {
     const rsiValues = rsi(closes, 14);
     const currentRsi = rsiValues[rsiValues.length - 1];
 
+    const bandWidth = upper - lower;
+
     if (currentClose <= lower && prevClose > prevLower) {
       return {
         type: 'BUY',
         symbol,
         timestamp: Date.now(),
         strategy: this.name,
-        confidence: Math.min(((lower - currentClose) / (upper - lower)) * 5, 1),
+        confidence: bandWidth === 0 ? 0 : Math.min(Math.abs((lower - currentClose) / bandWidth) * 5, 1),
         metadata: { close: currentClose, lower, middle, upper, rsi: currentRsi, touch: 'lower' },
         reason: 'Price touched lower Bollinger Band, bounce expected',
       };
@@ -55,7 +57,7 @@ export class BollingerReversionStrategy implements IStrategy {
         symbol,
         timestamp: Date.now(),
         strategy: this.name,
-        confidence: Math.min(((currentClose - upper) / (upper - lower)) * 5, 1),
+        confidence: bandWidth === 0 ? 0 : Math.min(Math.abs((currentClose - upper) / bandWidth) * 5, 1),
         metadata: { close: currentClose, lower, middle, upper, rsi: currentRsi, touch: 'upper' },
         reason: 'Price touched upper Bollinger Band, reversal expected',
       };

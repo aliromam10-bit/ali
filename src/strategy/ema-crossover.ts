@@ -25,7 +25,7 @@ export class EmaCrossoverStrategy implements IStrategy {
     const prevShort = shortEma[shortEma.length - 2];
     const prevLong = longEma[longEma.length - 2];
 
-    if (!prevShort || !prevLong) return null;
+    if (prevShort === undefined || prevLong === undefined) return null;
 
     const prevDiff = prevShort - prevLong;
     const currDiff = shortVal - longVal;

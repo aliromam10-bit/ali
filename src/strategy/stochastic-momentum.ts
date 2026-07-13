@@ -37,7 +37,7 @@ export class StochasticMomentumStrategy implements IStrategy {
         symbol,
         timestamp: Date.now(),
         strategy: this.name,
-        confidence: Math.max(0, 1 - currentK / this.oversold / 2),
+        confidence: Math.max(0, (50 - currentK) / 50),
         metadata: { k: currentK, d: currentD, regime: 'oversold_cross' },
         reason: 'Stochastic %K crossed above %D in oversold',
       };
@@ -48,7 +48,7 @@ export class StochasticMomentumStrategy implements IStrategy {
         symbol,
         timestamp: Date.now(),
         strategy: this.name,
-        confidence: Math.max(0, currentK / this.overbought / 2 - 0.5),
+        confidence: Math.max(0, (currentK - 50) / 50),
         metadata: { k: currentK, d: currentD, regime: 'overbought_cross' },
         reason: 'Stochastic %K crossed below %D in overbought',
       };

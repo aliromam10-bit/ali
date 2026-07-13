@@ -12,7 +12,7 @@ export interface ExecutionConfig {
 export const defaultExecutionConfig: ExecutionConfig = {
   maxSpreadPercent: 0.1,
   slippageTolerance: 0.05,
-  maxChunkSize: 0.00001,
+  maxChunkSize: 0.05,
   orderTimeoutMs: 30_000,
   fillPollIntervalMs: 2_000,
   maxFillRetries: 15,

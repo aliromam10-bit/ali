@@ -72,7 +72,7 @@ export class MarketDataModule {
       timestamp: t.timestamp ?? Date.now(),
       price: t.price,
       amount: t.amount,
-      side: t.side ?? (t.amount > 0 ? 'buy' : 'sell'),
+       side: t.side ?? 'unknown',
     }));
     const candles: RawCandle[] = ((ccxtCandles as number[][]) ?? []).map(toRawCandle);
 
@@ -122,6 +122,7 @@ export class MarketDataModule {
         symbol: this.symbol,
         orderBookHistory: this.orderBookHistory,
         recentTrades: this.recentTrades,
+        demo: this.tradingConfig.demo,
       },
       this.candles,
       this.tradingConfig,

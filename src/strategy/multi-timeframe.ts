@@ -8,8 +8,8 @@ function resampleCandles(
   candles: SanitizedData['candles'],
   targetCount: number,
 ): SanitizedData['candles'] {
-  if (candles.length <= targetCount) return candles;
-  const step = Math.floor(candles.length / targetCount);
+  if (candles.length <= targetCount || targetCount <= 0) return candles;
+  const step = Math.max(1, Math.floor(candles.length / targetCount));
   const result: SanitizedData['candles'] = [];
   for (let i = candles.length - targetCount; i < candles.length; i += step) {
     const group = candles.slice(Math.max(0, i - step + 1), i + 1);
@@ -65,9 +65,10 @@ export class MultiTimeframeConfirmationStrategy implements IStrategy {
       middleData = { ...data, candles: toRaw(middleCandles) };
       higherData = { ...data, candles: toRaw(higherCandles) };
     } catch {
-      try {
-        higherData = { ...data, candles: resampleCandles(data.candles, 80) };
-      } catch {}
+      const resampled = resampleCandles(data.candles, 80);
+      lowerData = { ...data, candles: resampled };
+      middleData = { ...data, candles: resampled };
+      higherData = { ...data, candles: resampled };
     }
 
     const lowerCloses = lowerData.candles.map((c) => c.close);

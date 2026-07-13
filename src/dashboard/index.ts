@@ -44,6 +44,9 @@ interface MarketDataSnapshot {
   bidDepth: number | null;
   askDepth: number | null;
   lastUpdate: string | null;
+  orderBookBids: { price: number; amount: number }[];
+  orderBookAsks: { price: number; amount: number }[];
+  candles: { timestamp: number; open: number; high: number; low: number; close: number; volume: number }[];
 }
 
 interface DashboardData {
@@ -180,6 +183,9 @@ export class DashboardServer {
         bidDepth: null,
         askDepth: null,
         lastUpdate: latest ? new Date(latest.timestamp).toISOString() : null,
+        orderBookBids: [],
+        orderBookAsks: [],
+        candles: [],
       };
     }
     const ob = snapshot.orderBook;
@@ -198,6 +204,9 @@ export class DashboardServer {
       bidDepth: +bidDepth.toFixed(4),
       askDepth: +askDepth.toFixed(4),
       lastUpdate: new Date().toISOString(),
+      orderBookBids: ob.bids.slice(0, 12),
+      orderBookAsks: ob.asks.slice(0, 12),
+      candles: snapshot.candles?.slice(-80) ?? [],
     };
   }
 

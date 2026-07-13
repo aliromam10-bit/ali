@@ -58,7 +58,7 @@ export class StrategyEngine {
         ema_crossover: 'EMA Cross',
         macd_crossover: 'MACD Cross',
         adx_trend: 'ADX Trend',
-        rsi_momentum: 'RSI Mom',
+        rsi_mean_reversion: 'RSI Mom',
         stochastic_momentum: 'Stochastic',
         roc_momentum: 'ROC',
         bollinger_reversion: 'Bollinger Rev',
@@ -215,7 +215,4 @@ export class StrategyEngine {
     };
   }
 
-  getAuditLogs(): StrategyAuditRecord[] {
-    return [];
-  }
 }

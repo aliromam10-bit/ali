@@ -202,6 +202,10 @@ export class RiskManager {
   private async fetchUsdtBalance(): Promise<number | null> {
     try {
       const balance = await this.connector.fetchBalance();
+      const account = (balance.info as any)?.result?.list?.[0];
+      if (account?.totalAvailableBalance != null) {
+        return Number(account.totalAvailableBalance);
+      }
       const usdt = balance.USDT;
       if (!usdt) return null;
       return (usdt.free ?? 0) + (usdt.used ?? 0);

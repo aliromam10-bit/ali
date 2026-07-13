@@ -15,6 +15,7 @@ interface DetectorContext {
   symbol: string;
   orderBookHistory: RawOrderBook[];
   recentTrades: RawTrade[];
+  demo: boolean;
 }
 
 function computeMidPrice(orderBook: RawOrderBook): number | null {
@@ -152,7 +153,7 @@ export async function runManipulationChecks(
   }
 
   try {
-    const fundingScore = await detectFundingRateSpike(config);
+    const fundingScore = await detectFundingRateSpike(symbol, config, ctx.demo);
     if (fundingScore) {
       confidenceScores.push(fundingScore);
       feed.push(
@@ -161,9 +162,11 @@ export async function runManipulationChecks(
         symbol,
       );
     }
-  } catch {}
+  } catch {
+    feed.push('MANIPULATION', `⚠ Funding rate check failed`, symbol);
+  }
   try {
-    const crossScore = await detectCrossExchangeDivergence(symbol, config);
+    const crossScore = await detectCrossExchangeDivergence(symbol, config, ctx.demo);
     if (crossScore) {
       confidenceScores.push(crossScore);
       feed.push(
@@ -172,7 +175,9 @@ export async function runManipulationChecks(
         symbol,
       );
     }
-  } catch {}
+  } catch {
+    feed.push('MANIPULATION', `⚠ Cross-exchange divergence check failed`, symbol);
+  }
 
   const combinedRiskScore = confidenceScores.reduce((s, c) => s + c.score, 0);
   const pass = combinedRiskScore <= config.manipulationSafetyThreshold;
@@ -217,14 +222,29 @@ export function detectSpoofing(ctx: DetectorContext, config: TradingConfig): Man
   const latest = orderBookHistory[orderBookHistory.length - 1];
   const mid = computeMidPrice(latest);
   if (!mid) return flags;
-  const allLevels = [...latest.bids, ...latest.asks];
-  const avgAmount = allLevels.reduce((s, l) => s + l.amount, 0) / Math.max(allLevels.length, 1);
+
+  type LevelWithSide = { price: number; amount: number; side: 'bid' | 'ask' };
+  const allLevels: LevelWithSide[] = [
+    ...latest.bids.map((l) => ({ ...l, side: 'bid' as const })),
+    ...latest.asks.map((l) => ({ ...l, side: 'ask' as const })),
+  ];
+
+  const bidAvg =
+    latest.bids.length > 0
+      ? latest.bids.reduce((s, l) => s + l.amount, 0) / latest.bids.length
+      : 0;
+  const askAvg =
+    latest.asks.length > 0
+      ? latest.asks.reduce((s, l) => s + l.amount, 0) / latest.asks.length
+      : 0;
+
   for (const level of allLevels) {
-    if (level.amount < avgAmount * config.manipulation.spoofingThreshold) continue;
+    const sideAvg = level.side === 'bid' ? bidAvg : askAvg;
+    if (level.amount < sideAvg * config.manipulation.spoofingThreshold) continue;
     let disappeared = false;
     for (let i = orderBookHistory.length - 2; i >= 0; i--) {
       const prev = orderBookHistory[i];
-      const prevLevels = level.amount > 0 ? prev.bids : prev.asks;
+      const prevLevels = level.side === 'bid' ? prev.bids : prev.asks;
       const exists = prevLevels.some(
         (pl) => Math.abs(pl.price - level.price) / level.price < 0.001,
       );
@@ -240,10 +260,10 @@ export function detectSpoofing(ctx: DetectorContext, config: TradingConfig): Man
     }
     if (disappeared) {
       flags.push(
-        makeFlag('spoofing', level.amount > avgAmount * 20 ? 'high' : 'medium', ctx, {
+        makeFlag('spoofing', level.amount > sideAvg * 20 ? 'high' : 'medium', ctx, {
           price: level.price,
           amount: level.amount,
-          side: level.amount > 0 ? 'bid' : 'ask',
+          side: level.side,
         }),
       );
     }
@@ -267,7 +287,7 @@ export function detectWashTrading(ctx: DetectorContext, config: TradingConfig): 
       sellCount = 0;
     for (const t of group) {
       if (t.side === 'buy') buyCount++;
-      else sellCount++;
+      else if (t.side === 'sell') sellCount++;
     }
     const minCount = Math.min(buyCount, sellCount);
     if (minCount < 2) continue;
@@ -324,17 +344,19 @@ export function detectLowLiquidity(
   if (!mid) return flags;
   const bidDepth = totalVolumeWithinPercent(latest.bids, mid, 1);
   const askDepth = totalVolumeWithinPercent(latest.asks, mid, 1);
+  const bidDepthUsd = bidDepth * mid;
+  const askDepthUsd = askDepth * mid;
   const spread = (latest.asks[0]?.price ?? 0) - (latest.bids[0]?.price ?? 0);
   const spreadPercent = spread / mid;
   let severity: 'low' | 'medium' | 'high' = 'low';
-  if (bidDepth < 0.5 || askDepth < 0.5 || spreadPercent > 0.01) severity = 'high';
+  if (bidDepthUsd < 30000 || askDepthUsd < 30000 || spreadPercent > 0.01) severity = 'high';
   else if (
-    bidDepth < config.manipulation.lowLiquidityDepthThreshold ||
-    askDepth < config.manipulation.lowLiquidityDepthThreshold ||
+    bidDepthUsd < config.manipulation.lowLiquidityDepthThreshold * mid ||
+    askDepthUsd < config.manipulation.lowLiquidityDepthThreshold * mid ||
     spreadPercent > 0.005
   )
     severity = 'medium';
-  else if (bidDepth < 5 || askDepth < 5 || spreadPercent > 0.003) severity = 'low';
+  else if (bidDepthUsd < 300000 || askDepthUsd < 300000 || spreadPercent > 0.003) severity = 'low';
   else return flags;
   flags.push(
     makeFlag('low_liquidity', severity, ctx, {
@@ -445,26 +467,31 @@ export function detectSpreadWidening(
 }
 
 export async function detectFundingRateSpike(
+  symbol: string,
   config: TradingConfig,
+  demo: boolean,
 ): Promise<{ detector: string; score: number; reason: string } | null> {
   try {
     const exchange = new ccxt.bybit({ enableRateLimit: true });
+    if (demo && typeof (exchange as any).enableDemoTrading === 'function') {
+      (exchange as any).enableDemoTrading(true);
+    }
     let fundingRates: any;
     try {
       fundingRates = await exchange.fetchFundingRates();
     } catch {
       return null;
     }
-    const rates = Object.values(fundingRates) as any[];
-    for (const r of rates) {
-      const rate = Math.abs(r.fundingRate ?? 0);
-      if (rate > config.manipulation.fundingRateSpikeThreshold) {
-        return {
-          detector: 'funding_rate_spike',
-          score: 60,
-          reason: `funding rate ${(rate * 100).toFixed(4)}% exceeds threshold`,
-        };
-      }
+    const mainSymbol = symbol.replace(':USDT', '');
+    const rateEntry = (fundingRates as any)[symbol] ?? (fundingRates as any)[mainSymbol];
+    if (!rateEntry) return null;
+    const rate = Math.abs(rateEntry.fundingRate ?? 0);
+    if (rate > config.manipulation.fundingRateSpikeThreshold) {
+      return {
+        detector: 'funding_rate_spike',
+        score: 60,
+        reason: `funding rate ${(rate * 100).toFixed(4)}% exceeds threshold`,
+      };
     }
   } catch {}
   return null;
@@ -473,14 +500,22 @@ export async function detectFundingRateSpike(
 export async function detectCrossExchangeDivergence(
   symbol: string,
   config: TradingConfig,
+  demo: boolean,
 ): Promise<{ detector: string; score: number; reason: string } | null> {
   if (!config.manipulation.referenceExchange) return null;
   try {
     const refExchange = new (ccxt as any)[config.manipulation.referenceExchange]({
       enableRateLimit: true,
     });
+    const primaryEx = new ccxt.bybit({
+      enableRateLimit: true,
+      options: { defaultType: 'swap' },
+    });
+    if (demo && typeof (primaryEx as any).enableDemoTrading === 'function') {
+      (primaryEx as any).enableDemoTrading(true);
+    }
     const [primaryTicker, refTicker] = await Promise.all([
-      new ccxt.bybit({ enableRateLimit: true }).fetchTicker(symbol),
+      primaryEx.fetchTicker(symbol),
       refExchange.fetchTicker(symbol),
     ]);
     const primaryPrice = primaryTicker.last ?? primaryTicker.close;

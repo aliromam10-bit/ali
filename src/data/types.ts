@@ -3,7 +3,7 @@ export interface RawTrade {
   timestamp: number;
   price: number;
   amount: number;
-  side: 'buy' | 'sell';
+  side: 'buy' | 'sell' | 'unknown';
 }
 
 export interface OrderBookLevel {

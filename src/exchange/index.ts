@@ -1,3 +1,4 @@
+import { sha256 } from '@noble/hashes/sha2.js';
 import ccxt, {
   type bybit as BybitExchange,
   type Balances,
@@ -8,6 +9,8 @@ import ccxt, {
 } from 'ccxt';
 import { type AppConfig } from '../config';
 import { logger } from '../utils';
+
+const FUTURES_SYMBOL = 'BTC/USDT:USDT';
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -57,8 +60,12 @@ async function withRetry<T>(fn: () => Promise<T>, maxRetries = 3): Promise<T> {
 
 export class BybitConnector {
   private exchange: BybitExchange;
+  private config: AppConfig;
+  private perpSymbol: string;
 
   constructor(config: AppConfig) {
+    this.config = config;
+    this.perpSymbol = FUTURES_SYMBOL;
     this.exchange = this.build(config);
   }
 
@@ -68,23 +75,149 @@ export class BybitConnector {
       secret: config.bybit.apiSecret,
       enableRateLimit: true,
       options: {
-        defaultType: 'spot',
+        defaultType: 'swap',
       },
     }) as BybitExchange;
 
-    if (config.bybit.demo) {
-      exchange.enableDemoTrading(true);
+    if (config.bybit.demo && typeof (exchange as any).enableDemoTrading === 'function') {
+      (exchange as any).enableDemoTrading(true);
     }
 
     return exchange;
   }
 
   reconnect(config: AppConfig): void {
+    this.config = config;
     this.exchange = this.build(config);
+  }
+
+  async init(symbol: string): Promise<{ ok: boolean; message: string }> {
+    await this.exchange.loadMarkets();
+    const leverage = this.config.bybit.leverage;
+
+    // Use the perpetual symbol (BTC/USDT:USDT) for setLeverage
+    const perpSymbol = symbol.includes(':') ? symbol : symbol + ':USDT';
+
+    try {
+      await this.exchange.setLeverage(leverage, perpSymbol);
+      logger.info('Leverage set via ccxt', { symbol: perpSymbol, leverage });
+      return { ok: true, message: `Leverage ${leverage}x set on ${perpSymbol}` };
+    } catch (ccxtErr: any) {
+      // retCode 110043 = leverage not modified (already at desired value) — treat as success
+      if (ccxtErr.message?.includes('110043')) {
+        logger.info('Leverage already set via ccxt', { symbol: perpSymbol, leverage });
+        return { ok: true, message: `Leverage ${leverage}x already set on ${perpSymbol}` };
+      }
+
+      logger.warn('ccxt setLeverage failed, trying direct API', { error: ccxtErr.message });
+
+      // Fallback: call Bybit v5 API directly
+      try {
+        await this.setLeverageDirect(leverage);
+        logger.info('Leverage set via direct API', { leverage });
+        return { ok: true, message: `Leverage ${leverage}x set via API` };
+      } catch (directErr: any) {
+        const msg = `Failed to set leverage — ${directErr.message}`;
+        logger.error(msg, { leverage, symbol: perpSymbol });
+        return { ok: false, message: msg };
+      }
+    }
+  }
+
+  private async setLeverageDirect(leverage: number): Promise<void> {
+    const bybitSymbol = 'BTCUSDT';
+    const body = JSON.stringify({
+      category: 'linear',
+      symbol: bybitSymbol,
+      buyLeverage: String(leverage),
+      sellLeverage: String(leverage),
+    });
+
+    const timestamp = Date.now().toString();
+    const recvWindow = '5000';
+    const signText = timestamp + this.exchange.apiKey + recvWindow + body;
+    const secret = this.exchange.secret ?? '';
+    const sign = (this.exchange as any).hmac(
+      (this.exchange as any).encode(signText),
+      (this.exchange as any).encode(secret),
+      sha256,
+      'hex',
+    );
+
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      'X-BAPI-API-KEY': this.exchange.apiKey ?? '',
+      'X-BAPI-TIMESTAMP': timestamp,
+      'X-BAPI-SIGN': (sign as string).toLowerCase(),
+      'X-BAPI-RECV-WINDOW': recvWindow,
+    };
+
+    const baseUrl = this.config.bybit.demo
+      ? 'https://api-demo.bybit.com'
+      : 'https://api.bybit.com';
+
+    const response = await (this.exchange as any).fetch(
+      `${baseUrl}/v5/position/set-leverage`,
+      'POST',
+      headers,
+      body,
+    );
+
+    const json = typeof response === 'object' ? response : JSON.parse(response);
+    if (json.retCode !== 0 && json.retCode !== 110043) {
+      throw new Error(`API error [${json.retCode}]: ${json.retMsg || JSON.stringify(json)}`);
+    }
   }
 
   async fetchBalance(): Promise<Balances> {
     return withRetry(() => this.exchange.fetchBalance());
+  }
+
+  async testConnection(): Promise<{ ok: boolean; message: string }> {
+    const checks: string[] = [];
+
+    try {
+      if (!this.exchange.apiKey) {
+        return { ok: false, message: 'BYBIT_API_KEY is not set in .env' };
+      }
+      checks.push('✓ API key loaded');
+
+      if (!this.exchange.secret) {
+        return { ok: false, message: 'BYBIT_API_SECRET is not set in .env' };
+      }
+      checks.push('✓ API secret loaded');
+
+      await this.exchange.fetchTime();
+      checks.push('✓ Bybit server reachable');
+
+      const balance = await withRetry(() => this.exchange.fetchBalance());
+      const account = (balance.info as any)?.result?.list?.[0];
+      const totalEq = account?.totalEquity ? Number(account.totalEquity) : null;
+      const availBal = account?.totalAvailableBalance ? Number(account.totalAvailableBalance) : null;
+      const equity =
+        account?.totalMarginBalance != null
+          ? account.totalMarginBalance
+          : (balance.USDT?.free ?? 0);
+
+      checks.push(`✓ Futures account detected (equity: ${Number(equity).toFixed(2)} USDT)`);
+
+      return {
+        ok: true,
+        message: [
+          ...checks,
+          `✓ Market: Bybit USDT Perpetual (linear)`,
+          `✓ Leverage: ${this.config.bybit.leverage}x`,
+        ].join('\n'),
+      };
+    } catch (err: any) {
+      if (err instanceof ccxt.AuthenticationError) {
+        return {
+          ok: false,
+          message: `❌ Authentication failed — ${err.message}\n  Check that your API key has trade permissions enabled on Bybit.`,
+        };
+      }
+      return { ok: false, message: `❌ Connection error — ${err.message}` };
+    }
   }
 
   async fetchTicker(symbol: string): Promise<Ticker> {

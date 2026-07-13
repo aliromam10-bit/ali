@@ -46,7 +46,7 @@ export class VwapReversionStrategy implements IStrategy {
           deviation: +deviation.toFixed(2),
           std: +std.toFixed(4),
         },
-        reason: 'Price crossed above VWAP (bullish)',
+        reason: 'Price far below VWAP — oversold, mean reversion up expected',
       };
     }
     if (deviation >= this.deviationThreshold) {
@@ -61,7 +61,7 @@ export class VwapReversionStrategy implements IStrategy {
           deviation: +deviation.toFixed(2),
           std: +std.toFixed(4),
         },
-        reason: 'Price crossed below VWAP (bearish)',
+        reason: 'Price far above VWAP — overbought, mean reversion down expected',
       };
     }
 

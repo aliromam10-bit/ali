@@ -52,7 +52,7 @@ export class VolatilityContractionStrategy implements IStrategy {
             currentAtr,
             direction: 'upside',
           },
-          reason: `BB width ${(contraction * 100).toFixed(1)}%, volatility contraction — breakout expected`,
+          reason: `ATR ratio ${(contraction * 100).toFixed(1)}%, volatility contraction — breakout expected`,
         };
       }
       return {
@@ -67,7 +67,7 @@ export class VolatilityContractionStrategy implements IStrategy {
           currentAtr,
           direction: 'downside',
         },
-        reason: `BB width ${(contraction * 100).toFixed(1)}%, volatility contraction — breakout expected`,
+        reason: `ATR ratio ${(contraction * 100).toFixed(1)}%, volatility contraction — breakout expected`,
       };
     }
 

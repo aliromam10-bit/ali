@@ -7,6 +7,7 @@ export interface TradingConfig {
   strategyWeights: StrategyWeight[];
   consensusThreshold: number;
   manipulationSafetyThreshold: number;
+  demo: boolean;
   multiTimeframe: {
     enabled: boolean;
     lowerTimeframe: string;
@@ -33,7 +34,7 @@ export const defaultTradingConfig: TradingConfig = {
     { name: 'ema_crossover', weight: 1.0 },
     { name: 'macd_crossover', weight: 1.0 },
     { name: 'adx_trend', weight: 0.8 },
-    { name: 'rsi_momentum', weight: 0.9 },
+    { name: 'rsi_mean_reversion', weight: 0.9 },
     { name: 'stochastic_momentum', weight: 0.8 },
     { name: 'roc_momentum', weight: 0.6 },
     { name: 'bollinger_reversion', weight: 0.9 },
@@ -42,9 +43,11 @@ export const defaultTradingConfig: TradingConfig = {
     { name: 'volatility_contraction', weight: 0.6 },
     { name: 'obv_confirmation', weight: 0.7 },
     { name: 'volume_breakout', weight: 0.8 },
+    { name: 'multi_timeframe', weight: 0.9 },
   ],
   consensusThreshold: 0.6,
-  manipulationSafetyThreshold: 30,
+  manipulationSafetyThreshold: 200,
+  demo: true,
   multiTimeframe: {
     enabled: true,
     lowerTimeframe: '15m',

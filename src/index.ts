@@ -29,20 +29,23 @@ dotenv.config();
 
 async function main() {
   const config = loadConfig();
-  const tradingConfig: TradingConfig = defaultTradingConfig;
+  const tradingConfig: TradingConfig = { ...defaultTradingConfig, demo: config.bybit.demo };
 
   validateAndExitOnFailure(config, defaultRiskConfig);
 
+  const riskConfig = { ...defaultRiskConfig, leverage: config.bybit.leverage };
+
   logger.info('AlphaPulse starting...', {
     demo: config.bybit.demo,
+    leverage: config.bybit.leverage,
     nodeEnv: process.env.NODE_ENV ?? 'development',
     strategies: tradingConfig.strategyWeights.length,
     consensusThreshold: tradingConfig.consensusThreshold,
   });
 
   const connector = new BybitConnector(config);
-  const marketData = new MarketDataModule('BTC/USDT', connector, tradingConfig);
-  const riskManager = new RiskManager(connector, defaultRiskConfig);
+  const marketData = new MarketDataModule('BTC/USDT:USDT', connector, tradingConfig);
+  const riskManager = new RiskManager(connector, riskConfig);
   const executor = new OrderExecutor(connector);
   const dashboard = new DashboardServer(connector, riskManager, executor, 3000);
 
@@ -62,17 +65,53 @@ async function main() {
     new MultiTimeframeConfirmationStrategy(connector, tradingConfig),
   ];
 
-  const engine = new StrategyEngine('BTC/USDT', strategies, tradingConfig);
+  const engine = new StrategyEngine('BTC/USDT:USDT', strategies, tradingConfig);
 
   ReasoningFeed.getInstance().push(
     'SYSTEM',
-    `🚀 AlphaPulse started — mode: ${config.bybit.demo ? 'DEMO' : 'LIVE'}, ${strategies.length} strategies loaded, threshold ${(tradingConfig.consensusThreshold * 100).toFixed(0)}%`,
+    `🚀 AlphaPulse starting — mode: ${config.bybit.demo ? 'DEMO' : 'LIVE'}, ${strategies.length} strategies, threshold ${(tradingConfig.consensusThreshold * 100).toFixed(0)}%`,
   );
 
   dashboard.setMarketDataModule(marketData);
   dashboard.setStrategyEngine(engine);
   dashboard.start();
-  dashboard.markConnected();
+
+  // --- Startup connection & leverage sequence ---
+  const startupLog: string[] = [];
+  startupLog.push(`API key: ${config.bybit.apiKey ? `✓ loaded (${config.bybit.apiKey.slice(0, 2)}...${config.bybit.apiKey.slice(-4)})` : '✗ MISSING'}`);
+  startupLog.push(`API secret: ${config.bybit.apiSecret ? '✓ loaded' : '✗ MISSING'}`);
+  logger.info('Startup check — credentials', { hasKey: !!config.bybit.apiKey, hasSecret: !!config.bybit.apiSecret });
+
+  const conn = await connector.testConnection();
+  if (conn.ok) {
+    conn.message.split('\n').forEach(l => startupLog.push(l));
+    logger.info('Connection OK', { details: conn.message });
+  } else {
+    startupLog.push(`✗ ${conn.message}`);
+    logger.error('Connection failed', { message: conn.message });
+    ReasoningFeed.getInstance().push('SYSTEM', `❌ ${conn.message}`, 'BTC/USDT:USDT');
+  }
+
+  const leverageResult = await connector.init('BTC/USDT');
+  if (leverageResult.ok) {
+    startupLog.push(`✓ ${leverageResult.message}`);
+  } else {
+    startupLog.push(`✗ ${leverageResult.message}`);
+  }
+
+  if (conn.ok && leverageResult.ok) {
+    dashboard.markConnected();
+    const statusMsg = startupLog.join('\n');
+    ReasoningFeed.getInstance().push('SYSTEM', `✅ Bot ready — all checks passed`, 'BTC/USDT:USDT');
+    logger.info('Startup complete — bot ready', { checks: startupLog });
+  } else if (!conn.ok) {
+    ReasoningFeed.getInstance().push(
+      'SYSTEM',
+      `❌ Cannot connect to Bybit — verify API key/secret and permissions in .env, then restart`,
+      'BTC/USDT:USDT',
+    );
+    logger.error('Bot cannot start — connection failed');
+  }
 
   const pollInterval = setInterval(async () => {
     try {

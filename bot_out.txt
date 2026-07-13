@@ -59,3 +59,21 @@
 2026-07-11T15:38:55.878Z [[33mwarn[39m]: manipulation {"service":"crypto-trading-bot","type":"low_liquidity","symbol":"BTC/USDT","severity":"medium","details":{"bidDepth":5.0683,"askDepth":1.6453,"spreadPercent":0.000002,"midPrice":64178.25}}
 2026-07-11T15:38:55.878Z [[33mwarn[39m]: manipulation {"service":"crypto-trading-bot","type":"stop_hunting","symbol":"BTC/USDT","severity":"medium","details":{"lowerWick":90.90000000000146,"upperWick":14,"wickRatio":5.5,"candleBody":16.39999999999418,"nearSupport":true}}
 2026-07-11T15:38:55.879Z [[33mwarn[39m]: Manipulation risk too high, skipping strategy evaluation {"service":"crypto-trading-bot","riskScore":200}
+2026-07-11T15:39:11.737Z [[33mwarn[39m]: manipulation {"service":"crypto-trading-bot","type":"spoofing","symbol":"BTC/USDT","severity":"high","details":{"price":64211.8,"amount":1.557346,"side":"bid"}}
+2026-07-11T15:39:11.738Z [[33mwarn[39m]: manipulation {"service":"crypto-trading-bot","type":"low_liquidity","symbol":"BTC/USDT","severity":"low","details":{"bidDepth":3.5963,"askDepth":3.4334,"spreadPercent":0.000002,"midPrice":64195.25}}
+2026-07-11T15:39:11.738Z [[33mwarn[39m]: Manipulation risk too high, skipping strategy evaluation {"service":"crypto-trading-bot","riskScore":145}
+2026-07-11T15:39:26.162Z [[33mwarn[39m]: manipulation {"service":"crypto-trading-bot","type":"spoofing","symbol":"BTC/USDT","severity":"medium","details":{"price":64119.6,"amount":1.179507,"side":"bid"}}
+2026-07-11T15:39:26.164Z [[33mwarn[39m]: manipulation {"service":"crypto-trading-bot","type":"spoofing","symbol":"BTC/USDT","severity":"medium","details":{"price":64149.9,"amount":2.327448,"side":"bid"}}
+2026-07-11T15:39:26.164Z [[33mwarn[39m]: manipulation {"service":"crypto-trading-bot","type":"spoofing","symbol":"BTC/USDT","severity":"high","details":{"price":64150,"amount":7.797145,"side":"bid"}}
+2026-07-11T15:39:26.164Z [[33mwarn[39m]: manipulation {"service":"crypto-trading-bot","type":"spoofing","symbol":"BTC/USDT","severity":"medium","details":{"price":64160.8,"amount":1.675584,"side":"bid"}}
+2026-07-11T15:39:26.165Z [[33mwarn[39m]: manipulation {"service":"crypto-trading-bot","type":"low_liquidity","symbol":"BTC/USDT","severity":"low","details":{"bidDepth":4.3515,"askDepth":14.2536,"spreadPercent":0.000002,"midPrice":64137.649999999994}}
+2026-07-11T15:39:26.165Z [[33mwarn[39m]: Manipulation risk too high, skipping strategy evaluation {"service":"crypto-trading-bot","riskScore":145}
+2026-07-11T15:39:35.722Z [[32minfo[39m]: Dashboard client disconnected
+2026-07-11T15:39:40.659Z [[33mwarn[39m]: manipulation {"service":"crypto-trading-bot","type":"spoofing","symbol":"BTC/USDT","severity":"medium","details":{"price":64118.1,"amount":0.668103,"side":"bid"}}
+2026-07-11T15:39:40.660Z [[33mwarn[39m]: manipulation {"service":"crypto-trading-bot","type":"spoofing","symbol":"BTC/USDT","severity":"medium","details":{"price":64116.8,"amount":1.191765,"side":"bid"}}
+2026-07-11T15:39:40.661Z [[33mwarn[39m]: manipulation {"service":"crypto-trading-bot","type":"spoofing","symbol":"BTC/USDT","severity":"high","details":{"price":64150,"amount":5.418397,"side":"bid"}}
+2026-07-11T15:39:40.662Z [[33mwarn[39m]: manipulation {"service":"crypto-trading-bot","type":"wash_trading","symbol":"BTC/USDT","severity":"medium","details":{"price":64147.7,"amount":0.0025,"matchedPairs":2,"timeSpanMs":16402}}
+2026-07-11T15:39:40.662Z [[33mwarn[39m]: Manipulation risk too high, skipping strategy evaluation {"service":"crypto-trading-bot","riskScore":180}
+2026-07-11T15:39:56.220Z [[33mwarn[39m]: manipulation {"service":"crypto-trading-bot","type":"spoofing","symbol":"BTC/USDT","severity":"medium","details":{"price":64149.5,"amount":0.860992,"side":"bid"}}
+2026-07-11T15:39:56.220Z [[33mwarn[39m]: manipulation {"service":"crypto-trading-bot","type":"low_liquidity","symbol":"BTC/USDT","severity":"medium","details":{"bidDepth":4.1974,"askDepth":1.4901,"spreadPercent":0.000002,"midPrice":64171.649999999994}}
+2026-07-11T15:39:56.220Z [[33mwarn[39m]: Manipulation risk too high, skipping strategy evaluation {"service":"crypto-trading-bot","riskScore":135}
