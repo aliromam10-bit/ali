@@ -348,15 +348,21 @@ export function detectLowLiquidity(
   const askDepthUsd = askDepth * mid;
   const spread = (latest.asks[0]?.price ?? 0) - (latest.bids[0]?.price ?? 0);
   const spreadPercent = spread / mid;
+
+  const isDemo = ctx.demo;
+  const highThreshold = isDemo ? 5000 : 30000;
+  const mediumDepthMultiplier = isDemo ? 0.3 : config.manipulation.lowLiquidityDepthThreshold;
+  const lowThreshold = isDemo ? 25000 : 300000;
+
   let severity: 'low' | 'medium' | 'high' = 'low';
-  if (bidDepthUsd < 30000 || askDepthUsd < 30000 || spreadPercent > 0.01) severity = 'high';
+  if (bidDepthUsd < highThreshold || askDepthUsd < highThreshold || spreadPercent > 0.01) severity = 'high';
   else if (
-    bidDepthUsd < config.manipulation.lowLiquidityDepthThreshold * mid ||
-    askDepthUsd < config.manipulation.lowLiquidityDepthThreshold * mid ||
+    bidDepthUsd < mediumDepthMultiplier * mid ||
+    askDepthUsd < mediumDepthMultiplier * mid ||
     spreadPercent > 0.005
   )
     severity = 'medium';
-  else if (bidDepthUsd < 300000 || askDepthUsd < 300000 || spreadPercent > 0.003) severity = 'low';
+  else if (bidDepthUsd < lowThreshold || askDepthUsd < lowThreshold || spreadPercent > 0.003) severity = 'low';
   else return flags;
   flags.push(
     makeFlag('low_liquidity', severity, ctx, {

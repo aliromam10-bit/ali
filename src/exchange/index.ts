@@ -170,7 +170,15 @@ export class BybitConnector {
   }
 
   async fetchBalance(): Promise<Balances> {
-    return withRetry(() => this.exchange.fetchBalance());
+    const bal = await withRetry(() => this.exchange.fetchBalance());
+    const account = (bal.info as any)?.result?.list?.[0];
+    logger.info('Balance fetched', {
+      totalEquity: account?.totalEquity ? Number(account.totalEquity) : null,
+      walletBalance: account?.totalWalletBalance ? Number(account.totalWalletBalance) : null,
+      marginBalance: account?.totalMarginBalance ? Number(account.totalMarginBalance) : null,
+      availableBalance: account?.totalAvailableBalance ? Number(account.totalAvailableBalance) : null,
+    });
+    return bal;
   }
 
   async testConnection(): Promise<{ ok: boolean; message: string }> {

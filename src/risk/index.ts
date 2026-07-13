@@ -204,12 +204,20 @@ export class RiskManager {
       const balance = await this.connector.fetchBalance();
       const account = (balance.info as any)?.result?.list?.[0];
       if (account?.totalAvailableBalance != null) {
-        return Number(account.totalAvailableBalance);
+        const result = Number(account.totalAvailableBalance);
+        logger.info('Risk: using totalAvailableBalance', { balance: result });
+        return result;
       }
       const usdt = balance.USDT;
-      if (!usdt) return null;
-      return (usdt.free ?? 0) + (usdt.used ?? 0);
-    } catch {
+      if (!usdt) {
+        logger.warn('Risk: no USDT balance found');
+        return null;
+      }
+      const result = (usdt.free ?? 0) + (usdt.used ?? 0);
+      logger.info('Risk: using USDT free+used', { balance: result });
+      return result;
+    } catch (err) {
+      logger.error('Risk: fetchUsdtBalance failed', { error: (err as Error).message });
       return null;
     }
   }

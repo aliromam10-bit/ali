@@ -14,6 +14,10 @@ import { type TradeSignal, type StrategyAuditRecord } from '../strategy/types';
 import { type ManipulationReport } from '../data/types';
 import { logger } from '../utils';
 import { ReasoningFeed } from '../reasoning/feed';
+import { BybitRealtime } from '../data/realtime';
+import {
+  ema, rsi, macd, adx, atr, bollinger,
+} from '../strategy/indicators';
 
 interface ConnectionInfo {
   mode: string;
@@ -37,6 +41,25 @@ interface DetectorDetail {
   triggered: boolean;
 }
 
+interface BalanceData {
+  totalEquity: number | null;
+  walletBalance: number | null;
+  marginBalance: number | null;
+  availableBalance: number | null;
+}
+
+interface IndicatorValues {
+  rsi: number | null;
+  ema9: number | null;
+  ema21: number | null;
+  macd: { value: number | null; signal: number | null; histogram: number | null };
+  adx: number | null;
+  atr: number | null;
+  upperBB: number | null;
+  lowerBB: number | null;
+  middleBB: number | null;
+}
+
 interface MarketDataSnapshot {
   currentPrice: number | null;
   spread: number | null;
@@ -47,10 +70,15 @@ interface MarketDataSnapshot {
   orderBookBids: { price: number; amount: number }[];
   orderBookAsks: { price: number; amount: number }[];
   candles: { timestamp: number; open: number; high: number; low: number; close: number; volume: number }[];
+  volume24h?: number | null;
+  high24h?: number | null;
+  low24h?: number | null;
+  change24h?: number | null;
+  fundingRate?: number | null;
 }
 
 interface DashboardData {
-  balance: { total: number; free: number; used: number } | null;
+  balance: BalanceData | null;
   openPositions: TradeRecord[];
   dailyPnl: number;
   maxDailyLoss: number;
@@ -60,12 +88,13 @@ interface DashboardData {
   latestAuditRecord: StrategyAuditRecord | null;
   latestManipulationReport: ManipulationReport | null;
   connection: ConnectionInfo;
-  marketData: MarketDataSnapshot;
   strategyDetails: StrategyDetail[];
   detectorDetails: DetectorDetail[];
   strategiesCount: number;
   feedMessages: import('../reasoning/types').FeedMessage[];
   dataTimestamp: string;
+  indicators: IndicatorValues;
+  marketData: MarketDataSnapshot;
 }
 
 function maskApiKey(key: string): string {
@@ -74,7 +103,7 @@ function maskApiKey(key: string): string {
   return key.slice(0, 2) + '****' + key.slice(-4);
 }
 
-const POLL_INTERVAL = 2_000;
+const POLL_INTERVAL = 1_000;
 
 export class DashboardServer {
   private readonly app: express.Express;
@@ -84,6 +113,7 @@ export class DashboardServer {
   private readonly riskManager: RiskManager;
   private readonly executor: OrderExecutor;
   private readonly port: number;
+  private realtime: BybitRealtime;
   private marketDataModule: MarketDataModule | null = null;
   private strategyEngine: StrategyEngine | null = null;
   private recentSignals: TradeSignal[] = [];
@@ -92,7 +122,17 @@ export class DashboardServer {
   private intervalHandle: ReturnType<typeof setInterval> | null = null;
   private balanceRefreshHandle: ReturnType<typeof setInterval> | null = null;
   private lastConnectedAt: string | null = null;
-  private cachedBalance: DashboardData['balance'] = null;
+  private cachedBalance: BalanceData | null = null;
+  private openPositions: TradeRecord[] = [];
+  private dailyPnl = 0;
+  private cachedIndicators: IndicatorValues = {
+    rsi: null, ema9: null, ema21: null,
+    macd: { value: null, signal: null, histogram: null },
+    adx: null, atr: null,
+    upperBB: null, lowerBB: null, middleBB: null,
+  };
+  private cachedCandles: { timestamp: number; open: number; high: number; low: number; close: number; volume: number }[] = [];
+  private candleTimestamps: Set<number> = new Set();
 
   constructor(
     connector: BybitConnector,
@@ -105,12 +145,16 @@ export class DashboardServer {
     this.executor = executor;
     this.port = port;
 
+    this.realtime = new BybitRealtime(process.env.USE_DEMO !== 'false');
+
     this.app = express();
     this.app.use(express.json({ limit: '100kb' }));
 
     const publicDir = path.join(__dirname, 'public');
-    if (fs.existsSync(publicDir)) {
-      this.app.use(express.static(publicDir));
+    const srcPublicDir = path.join(__dirname, '..', '..', 'src', 'dashboard', 'public');
+    const dir = fs.existsSync(publicDir) ? publicDir : (fs.existsSync(srcPublicDir) ? srcPublicDir : null);
+    if (dir) {
+      this.app.use(express.static(dir));
     }
 
     this.app.get('/api/status', (_req, res) => this.handleStatus(res));
@@ -119,6 +163,7 @@ export class DashboardServer {
     this.app.post('/api/signal', (req, res) => this.handleSignal(req.body, res));
     this.app.get('/api/config', (_req, res) => this.handleGetConfig(res));
     this.app.post('/api/config', (req, res) => this.handleSaveConfig(req, res));
+    this.app.get('/api/candles', (req, res) => this.handleCandles(req, res));
 
     this.server = http.createServer(this.app);
     this.wss = new WebSocketServer({ server: this.server });
@@ -137,30 +182,48 @@ export class DashboardServer {
     this.server.listen(this.port, () => {
       logger.info('Dashboard server started', { port: this.port });
     });
-    this.intervalHandle = setInterval(() => this.broadcast(), POLL_INTERVAL);
-    // Refresh balance independently every 10s regardless of WebSocket clients
+
+    this.realtime.on('ticker', (ticker) => {
+      this.broadcastData();
+    });
+    this.realtime.on('kline', (kline) => {
+      this.handleRealtimeKline(kline);
+    });
+    this.realtime.on('orderbook', () => {
+      this.broadcastData();
+    });
+    this.realtime.connect();
+    this.realtime.subscribeTicker('BTCUSDT');
+    this.realtime.subscribeKline('BTCUSDT', '1');
+    this.realtime.subscribeKline('BTCUSDT', '5');
+    this.realtime.subscribeKline('BTCUSDT', '15');
+    this.realtime.subscribeOrderBook('BTCUSDT');
+    this.realtime.subscribeTrades('BTCUSDT');
+
+    this.intervalHandle = setInterval(() => this.broadcastData(), POLL_INTERVAL);
+
     this.balanceRefreshHandle = setInterval(async () => {
       try {
         const bal = await this.connector.fetchBalance();
         const account = (bal.info as any)?.result?.list?.[0];
         if (account?.totalEquity != null) {
-          const total = Number(account.totalEquity);
-          const wallet = Number(account.totalWalletBalance ?? total);
-          const margin = Number(account.totalMarginBalance ?? total);
-          const usedMargin = margin - Number(account.totalAvailableBalance ?? margin);
           this.cachedBalance = {
-            total: +total.toFixed(2),
-            free: +wallet.toFixed(2),
-            used: +usedMargin.toFixed(2),
+            totalEquity: Number(account.totalEquity),
+            walletBalance: Number(account.totalWalletBalance ?? account.totalEquity),
+            marginBalance: Number(account.totalMarginBalance ?? account.totalEquity),
+            availableBalance: Number(account.totalAvailableBalance ?? account.totalEquity),
           };
         }
-      } catch (_) {}
+      } catch (err) {
+        logger.error('Balance refresh failed', { error: (err as Error).message });
+      }
     }, 10_000);
   }
 
   stop(): void {
     if (this.intervalHandle) clearInterval(this.intervalHandle);
     if (this.balanceRefreshHandle) clearInterval(this.balanceRefreshHandle);
+    this.realtime.disconnect();
     this.wss.close();
     this.server.close();
   }
@@ -182,6 +245,14 @@ export class DashboardServer {
     this.lastConnectedAt = new Date().toISOString();
   }
 
+  setOpenPositions(positions: TradeRecord[]): void {
+    this.openPositions = positions;
+  }
+
+  setDailyPnl(pnl: number): void {
+    this.dailyPnl = pnl;
+  }
+
   private getConnectionInfo(): ConnectionInfo {
     const isDemo = process.env.USE_DEMO !== 'false';
     const mode = isDemo ? 'demo' : 'live';
@@ -193,41 +264,123 @@ export class DashboardServer {
     };
   }
 
+  private handleRealtimeKline(kline: any): void {
+    const ts = Math.floor(kline.timestamp / 1000) * 1000;
+    if (this.candleTimestamps.has(ts)) {
+      const idx = this.cachedCandles.findIndex((c) => c.timestamp === ts);
+      if (idx >= 0) {
+        this.cachedCandles[idx] = {
+          timestamp: ts,
+          open: kline.open,
+          high: Math.max(this.cachedCandles[idx].high, kline.high),
+          low: Math.min(this.cachedCandles[idx].low, kline.low),
+          close: kline.close,
+          volume: kline.volume,
+        };
+      }
+    } else {
+      this.cachedCandles.push({
+        timestamp: ts,
+        open: kline.open,
+        high: kline.high,
+        low: kline.low,
+        close: kline.close,
+        volume: kline.volume,
+      });
+      this.candleTimestamps.add(ts);
+      if (this.cachedCandles.length > 200) {
+        const removed = this.cachedCandles.shift();
+        if (removed) this.candleTimestamps.delete(removed.timestamp);
+      }
+    }
+    this.computeIndicators();
+  }
+
+  private computeIndicators(): void {
+    const candles = this.cachedCandles;
+    if (candles.length < 20) return;
+
+    const closes = candles.map((c) => c.close);
+    const highs = candles.map((c) => c.high);
+    const lows = candles.map((c) => c.low);
+    const volumes = candles.map((c) => c.volume);
+
+    const rsiVals = rsi(closes, 14);
+    const ema9Vals = ema(closes, 9);
+    const ema21Vals = ema(closes, 21);
+    const macdVals = macd(closes, 12, 26, 9);
+    const adxVals = adx(highs, lows, closes, 14);
+    const atrVals = atr(highs, lows, closes, 14);
+    const bb = bollinger(closes, 20, 2);
+
+    this.cachedIndicators = {
+      rsi: rsiVals.length > 0 ? rsiVals[rsiVals.length - 1] : null,
+      ema9: ema9Vals.length > 0 ? ema9Vals[ema9Vals.length - 1] : null,
+      ema21: ema21Vals.length > 0 ? ema21Vals[ema21Vals.length - 1] : null,
+      macd: {
+        value: macdVals.macdLine.length > 0 ? macdVals.macdLine[macdVals.macdLine.length - 1] : null,
+        signal: macdVals.signalLine.length > 0 ? macdVals.signalLine[macdVals.signalLine.length - 1] : null,
+        histogram: macdVals.histogram.length > 0 ? macdVals.histogram[macdVals.histogram.length - 1] : null,
+      },
+      adx: adxVals.length > 0 ? adxVals[adxVals.length - 1] : null,
+      atr: atrVals.length > 0 ? atrVals[atrVals.length - 1] : null,
+      upperBB: bb.upper.length > 0 ? bb.upper[bb.upper.length - 1] : null,
+      lowerBB: bb.lower.length > 0 ? bb.lower[bb.lower.length - 1] : null,
+      middleBB: bb.middle.length > 0 ? bb.middle[bb.middle.length - 1] : null,
+    };
+  }
+
   private getMarketData(): MarketDataSnapshot {
     const snapshot = this.marketDataModule?.getSnapshot();
-    if (!snapshot || !snapshot.orderBook) {
-      const latest = this.latestAuditRecord;
-      return {
-        currentPrice: null,
-        spread: null,
-        spreadPercent: null,
-        bidDepth: null,
-        askDepth: null,
-        lastUpdate: latest ? new Date(latest.timestamp).toISOString() : null,
-        orderBookBids: [],
-        orderBookAsks: [],
-        candles: [],
-      };
+    const ticker = this.realtime.getLatestTicker('BTCUSDT');
+    const orderBook = this.realtime.getLatestOrderBook('BTCUSDT');
+
+    let currentPrice: number | null = null;
+    let bid = 0, ask = 0;
+
+    if (ticker) {
+      currentPrice = ticker.lastPrice;
+      bid = ticker.bid1;
+      ask = ticker.ask1;
+    } else if (snapshot?.orderBook) {
+      const ob = snapshot.orderBook;
+      bid = ob.bids[0]?.price ?? 0;
+      ask = ob.asks[0]?.price ?? 0;
+      currentPrice = snapshot.candles?.[snapshot.candles.length - 1]?.close ?? (bid + ask) / 2;
     }
-    const ob = snapshot.orderBook;
-    const bid = ob.bids[0]?.price ?? 0;
-    const ask = ob.asks[0]?.price ?? 0;
+
     const spread = ask - bid;
     const mid = (bid + ask) / 2;
     const spreadPercent = mid > 0 ? (spread / mid) * 100 : 0;
-    const bidDepth = ob.bids.reduce((s, l) => s + l.amount, 0);
-    const askDepth = ob.asks.reduce((s, l) => s + l.amount, 0);
-    const lastCandle = snapshot.candles?.[snapshot.candles.length - 1];
+
+    const volume = ticker ? ticker.volume24h : (snapshot?.candles?.length ? snapshot.candles[snapshot.candles.length - 1].volume : null);
+    const high24h = ticker ? ticker.high24h : null;
+    const low24h = ticker ? ticker.low24h : null;
+    const change24h = ticker ? ticker.change24h : null;
+    const fundingRate = ticker ? ticker.fundingRate : null;
+
+    const obBids = orderBook?.bids?.slice(0, 12) ?? snapshot?.orderBook?.bids?.slice(0, 12) ?? [];
+    const obAsks = orderBook?.asks?.slice(0, 12) ?? snapshot?.orderBook?.asks?.slice(0, 12) ?? [];
+
+    const candles = this.cachedCandles.length > 0
+      ? this.cachedCandles.slice(-80)
+      : (snapshot?.candles?.slice(-80) ?? []);
+
     return {
-      currentPrice: lastCandle?.close ?? mid,
+      currentPrice,
       spread: +spread.toFixed(8),
       spreadPercent: +spreadPercent.toFixed(4),
-      bidDepth: +bidDepth.toFixed(4),
-      askDepth: +askDepth.toFixed(4),
+      bidDepth: obBids.reduce((s: number, l: any) => s + l.amount, 0),
+      askDepth: obAsks.reduce((s: number, l: any) => s + l.amount, 0),
       lastUpdate: new Date().toISOString(),
-      orderBookBids: ob.bids.slice(0, 12),
-      orderBookAsks: ob.asks.slice(0, 12),
-      candles: snapshot.candles?.slice(-80) ?? [],
+      orderBookBids: obBids,
+      orderBookAsks: obAsks,
+      candles,
+      volume24h: volume,
+      high24h,
+      low24h,
+      change24h,
+      fundingRate,
     };
   }
 
@@ -247,15 +400,9 @@ export class DashboardServer {
     const report = this.latestManipulationReport;
     if (!report) return [];
     const names = [
-      'spoofing',
-      'wash_trading',
-      'volume_spike',
-      'low_liquidity',
-      'pump_and_dump',
-      'stop_hunting',
-      'spread_widening',
-      'funding_rate_spike',
-      'cross_exchange_divergence',
+      'spoofing', 'wash_trading', 'volume_spike', 'low_liquidity',
+      'pump_and_dump', 'stop_hunting', 'spread_widening',
+      'funding_rate_spike', 'cross_exchange_divergence',
     ];
     return names.map((name) => {
       const found = report.confidenceScores.find((c) => c.detector === name);
@@ -269,22 +416,16 @@ export class DashboardServer {
   }
 
   private async collectData(): Promise<DashboardData> {
-    const balanceData = this.cachedBalance;
-
-    // Force a fresh balance fetch on API status requests when cache is empty
-    if (balanceData === null) {
+    if (this.cachedBalance === null) {
       try {
         const bal = await this.connector.fetchBalance();
         const account = (bal.info as any)?.result?.list?.[0];
         if (account?.totalEquity != null) {
-          const total = Number(account.totalEquity);
-          const wallet = Number(account.totalWalletBalance ?? total);
-          const margin = Number(account.totalMarginBalance ?? total);
-          const usedMargin = margin - Number(account.totalAvailableBalance ?? margin);
           this.cachedBalance = {
-            total: +total.toFixed(2),
-            free: +wallet.toFixed(2),
-            used: +usedMargin.toFixed(2),
+            totalEquity: Number(account.totalEquity),
+            walletBalance: Number(account.totalWalletBalance ?? account.totalEquity),
+            marginBalance: Number(account.totalMarginBalance ?? account.totalEquity),
+            availableBalance: Number(account.totalAvailableBalance ?? account.totalEquity),
           };
         }
       } catch (err) {
@@ -302,16 +443,22 @@ export class DashboardServer {
     }
 
     const riskConfig = this.riskManager.getConfig();
-    const dailyPnl = this.riskManager.getDailyPnl();
-    const openPositions = this.riskManager.getOpenPositions();
-    const maxDailyLoss = balanceData ? balanceData.total * riskConfig.maxDailyLoss : 0;
+    const maxDailyLoss = this.cachedBalance?.totalEquity
+      ? this.cachedBalance.totalEquity * riskConfig.maxDailyLoss
+      : 0;
+
+    const livePositions = this.riskManager.getOpenPositions();
+    const livePnl = this.riskManager.getDailyPnl();
+
+    this.openPositions = livePositions;
+    this.dailyPnl = livePnl;
 
     return {
-      balance: balanceData,
-      openPositions,
-      dailyPnl,
+      balance: this.cachedBalance,
+      openPositions: livePositions,
+      dailyPnl: livePnl,
       maxDailyLoss: +maxDailyLoss.toFixed(2),
-      positionsRemaining: Math.max(0, riskConfig.maxOpenPositions - openPositions.length),
+      positionsRemaining: Math.max(0, riskConfig.maxOpenPositions - livePositions.length),
       killSwitchActive: this.executor.isKilled(),
       recentSignals: this.recentSignals,
       latestAuditRecord: this.latestAuditRecord,
@@ -325,16 +472,20 @@ export class DashboardServer {
         : 0,
       feedMessages: ReasoningFeed.getInstance().getRecent(50),
       dataTimestamp: new Date().toISOString(),
+      indicators: this.cachedIndicators,
     };
   }
 
-  private async broadcast(): Promise<void> {
+  private broadcastData(): void {
     if (this.wss.clients.size === 0) return;
-    const data = await this.collectData();
-    const message = JSON.stringify(data);
-    for (const client of this.wss.clients) {
-      if (client.readyState === WebSocket.OPEN) client.send(message);
-    }
+    this.collectData().then((data) => {
+      const message = JSON.stringify(data);
+      for (const client of this.wss.clients) {
+        if (client.readyState === WebSocket.OPEN) client.send(message);
+      }
+    }).catch((err) => {
+      logger.error('Broadcast error', { error: (err as Error).message });
+    });
   }
 
   private async handleStatus(res: express.Response): Promise<void> {
@@ -403,7 +554,7 @@ export class DashboardServer {
       symbol?: string;
     };
     const tradeSide = side === 'SELL' ? 'SELL' : 'BUY';
-    const tradeSymbol = symbol || 'BTC/USDT';
+    const tradeSymbol = 'BTC/USDT:USDT';
     const tradeAmount = Number(amount);
 
     if (!tradeAmount || tradeAmount <= 0) {
@@ -411,11 +562,38 @@ export class DashboardServer {
       return;
     }
 
+    logger.info('Manual trade requested', { side: tradeSide, amount: tradeAmount, symbol: tradeSymbol });
+
     const result = await this.executor.manualMarketOrder(tradeSymbol, tradeSide, tradeAmount);
     if (result.success) {
       res.json({ success: true, message: `Trade opened: ${tradeSide} ${tradeAmount} ${tradeSymbol}` });
     } else {
+      logger.error('Manual trade failed', { error: result.error, side: tradeSide, amount: tradeAmount });
       res.status(500).json({ success: false, message: result.error ?? 'Trade failed' });
+    }
+  }
+
+  private async handleCandles(
+    req: express.Request,
+    res: express.Response,
+  ): Promise<void> {
+    try {
+      const timeframe = (req.query.timeframe as string) || '1m';
+      const symbol = 'BTC/USDT:USDT';
+      const limit = parseInt(req.query.limit as string) || 100;
+      const raw = await this.connector.fetchOHLCV(symbol, timeframe, limit);
+      const candles = raw.map((c) => ({
+        timestamp: c[0],
+        open: c[1],
+        high: c[2],
+        low: c[3],
+        close: c[4],
+        volume: c[5],
+      }));
+      res.json({ success: true, candles, timeframe });
+    } catch (err) {
+      logger.error('Failed to fetch candles', { error: (err as Error).message });
+      res.status(500).json({ success: false, message: 'Failed to fetch candles' });
     }
   }
 

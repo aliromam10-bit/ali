@@ -3,7 +3,7 @@ import { logger } from './utils';
 import { ReasoningFeed } from './reasoning/feed';
 import { loadConfig } from './config';
 import { validateAndExitOnFailure } from './config/validator';
-import { defaultRiskConfig } from './risk/types';
+import { defaultRiskConfig, type TradeRecord } from './risk/types';
 import { defaultTradingConfig, type TradingConfig } from './config/trading';
 import { BybitConnector } from './exchange';
 import { MarketDataModule } from './data';
@@ -101,7 +101,6 @@ async function main() {
 
   if (conn.ok && leverageResult.ok) {
     dashboard.markConnected();
-    const statusMsg = startupLog.join('\n');
     ReasoningFeed.getInstance().push('SYSTEM', `✅ Bot ready — all checks passed`, 'BTC/USDT:USDT');
     logger.info('Startup complete — bot ready', { checks: startupLog });
   } else if (!conn.ok) {
@@ -134,25 +133,63 @@ async function main() {
       if (voteResult.signal) {
         dashboard.pushSignal(voteResult.signal);
 
-        const riskResult = await riskManager.evaluate(
-          voteResult.signal,
-          sanitizedData.candles[sanitizedData.candles.length - 1]?.close ?? 0,
-        );
+        const entryPrice = sanitizedData.candles[sanitizedData.candles.length - 1]?.close ?? 0;
+        const riskResult = await riskManager.evaluate(voteResult.signal, entryPrice);
 
         if (riskResult.approved && riskResult.approvedSignal) {
-          logger.info('Trade signal fully approved', {
-            symbol: 'BTC/USDT',
+          logger.info('Trade signal fully approved — executing order', {
+            symbol: 'BTC/USDT:USDT',
             type: riskResult.approvedSignal.type,
             size: riskResult.approvedSignal.positionSize,
+            price: entryPrice,
           });
+
+          // === CRITICAL FIX: Actually execute the approved signal ===
+          const fillReport = await executor.execute(riskResult.approvedSignal);
+
+          if (fillReport.status === 'filled' || fillReport.status === 'partial') {
+            ReasoningFeed.getInstance().push(
+              'EXECUTION',
+              `✅ ${riskResult.approvedSignal.type} order filled: ${fillReport.filledAmount} BTC at $${fillReport.avgFillPrice} (${fillReport.status})`,
+              'BTC/USDT:USDT',
+            );
+
+            const tradeRecord: TradeRecord = {
+              symbol: 'BTC/USDT:USDT',
+              side: riskResult.approvedSignal.type as 'BUY' | 'SELL',
+              entryPrice: fillReport.avgFillPrice,
+              positionSize: fillReport.filledAmount,
+              stopLoss: riskResult.approvedSignal.stopLoss,
+              takeProfit: riskResult.approvedSignal.takeProfit,
+              timestamp: Date.now(),
+            };
+            riskManager.openPosition(tradeRecord);
+
+            dashboard.setOpenPositions(riskManager.getOpenPositions());
+            dashboard.setDailyPnl(riskManager.getDailyPnl());
+
+            logger.info('Position opened', { tradeRecord });
+          } else {
+            ReasoningFeed.getInstance().push(
+              'EXECUTION',
+              `❌ Order failed: ${fillReport.status} — ${fillReport.error || 'unknown error'}`,
+              'BTC/USDT:USDT',
+            );
+            logger.error('Order execution failed', {
+              status: fillReport.status,
+              error: fillReport.error,
+            });
+          }
         } else {
           logger.warn('Signal rejected by risk manager', { reason: riskResult.reason });
         }
+      } else {
+        logger.info('No consensus signal this cycle');
       }
     } catch (err) {
       const msg = (err as Error).message;
       logger.error('Poll cycle error', { error: msg });
-      ReasoningFeed.getInstance().push('SYSTEM', `⚠️ Cycle error: ${msg}`, 'BTC/USDT');
+      ReasoningFeed.getInstance().push('SYSTEM', `⚠️ Cycle error: ${msg}`, 'BTC/USDT:USDT');
     }
   }, 15_000);
 
