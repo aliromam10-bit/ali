@@ -90,7 +90,9 @@ export class DashboardServer {
   private latestAuditRecord: StrategyAuditRecord | null = null;
   private latestManipulationReport: ManipulationReport | null = null;
   private intervalHandle: ReturnType<typeof setInterval> | null = null;
+  private balanceRefreshHandle: ReturnType<typeof setInterval> | null = null;
   private lastConnectedAt: string | null = null;
+  private cachedBalance: DashboardData['balance'] = null;
 
   constructor(
     connector: BybitConnector,
@@ -136,10 +138,29 @@ export class DashboardServer {
       logger.info('Dashboard server started', { port: this.port });
     });
     this.intervalHandle = setInterval(() => this.broadcast(), POLL_INTERVAL);
+    // Refresh balance independently every 10s regardless of WebSocket clients
+    this.balanceRefreshHandle = setInterval(async () => {
+      try {
+        const bal = await this.connector.fetchBalance();
+        const account = (bal.info as any)?.result?.list?.[0];
+        if (account?.totalEquity != null) {
+          const total = Number(account.totalEquity);
+          const wallet = Number(account.totalWalletBalance ?? total);
+          const margin = Number(account.totalMarginBalance ?? total);
+          const usedMargin = margin - Number(account.totalAvailableBalance ?? margin);
+          this.cachedBalance = {
+            total: +total.toFixed(2),
+            free: +wallet.toFixed(2),
+            used: +usedMargin.toFixed(2),
+          };
+        }
+      } catch (_) {}
+    }, 10_000);
   }
 
   stop(): void {
     if (this.intervalHandle) clearInterval(this.intervalHandle);
+    if (this.balanceRefreshHandle) clearInterval(this.balanceRefreshHandle);
     this.wss.close();
     this.server.close();
   }
@@ -248,38 +269,35 @@ export class DashboardServer {
   }
 
   private async collectData(): Promise<DashboardData> {
-    let balanceData: DashboardData['balance'] = null;
-    try {
-      const bal = await this.connector.fetchBalance();
-      const account = (bal.info as any)?.result?.list?.[0];
-      if (account?.totalMarginBalance != null) {
-        const total = Number(account.totalMarginBalance);
-        const free = Number(account.totalAvailableBalance ?? account.totalMarginBalance);
-        balanceData = {
-          total: +total.toFixed(4),
-          free: +free.toFixed(4),
-          used: +(total - free).toFixed(4),
-        };
-      } else {
-        const usdt = bal.USDT;
-        if (usdt) {
-          balanceData = {
-            total: (usdt.free ?? 0) + (usdt.used ?? 0),
-            free: usdt.free ?? 0,
-            used: usdt.used ?? 0,
+    const balanceData = this.cachedBalance;
+
+    // Force a fresh balance fetch on API status requests when cache is empty
+    if (balanceData === null) {
+      try {
+        const bal = await this.connector.fetchBalance();
+        const account = (bal.info as any)?.result?.list?.[0];
+        if (account?.totalEquity != null) {
+          const total = Number(account.totalEquity);
+          const wallet = Number(account.totalWalletBalance ?? total);
+          const margin = Number(account.totalMarginBalance ?? total);
+          const usedMargin = margin - Number(account.totalAvailableBalance ?? margin);
+          this.cachedBalance = {
+            total: +total.toFixed(2),
+            free: +wallet.toFixed(2),
+            used: +usedMargin.toFixed(2),
           };
         }
-      }
-    } catch (err) {
-      const e = err as Error & { constructor?: { name?: string } };
-      logger.error('Failed to fetch balance', { error: e.message });
-      if (e.message?.includes('API key is invalid') || e.message?.includes('10003')) {
-        ReasoningFeed.getInstance().push(
-          'SYSTEM',
-          '❌ API key is invalid — go to https://www.bybit.com/en/help-center/article/How-to-create-a-Demo-Trading-Account, create a new Demo Trading API key, and update in Settings',
-        );
-      } else if (e.message?.includes('AuthenticationError')) {
-        ReasoningFeed.getInstance().push('SYSTEM', `❌ Authentication failed — ${e.message}`);
+      } catch (err) {
+        const e = err as Error & { constructor?: { name?: string } };
+        logger.error('Failed to fetch balance', { error: e.message });
+        if (e.message?.includes('API key is invalid') || e.message?.includes('10003')) {
+          ReasoningFeed.getInstance().push(
+            'SYSTEM',
+            '❌ API key is invalid — go to https://www.bybit.com/en/help-center/article/How-to-create-a-Demo-Trading-Account, create a new Demo Trading API key, and update in Settings',
+          );
+        } else if (e.message?.includes('AuthenticationError')) {
+          ReasoningFeed.getInstance().push('SYSTEM', `❌ Authentication failed — ${e.message}`);
+        }
       }
     }
 
