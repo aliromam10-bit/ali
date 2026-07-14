@@ -44,7 +44,7 @@ export class StrategyEngine {
       this.symbol,
     );
 
-    const results = await Promise.all(
+    const settled = await Promise.allSettled(
       this.strategies.map((s) =>
         Promise.resolve(s.evaluate(this.symbol, data)).then((signal) => ({
           strategy: s.name,
@@ -52,6 +52,17 @@ export class StrategyEngine {
         })),
       ),
     );
+    const results = settled
+      .filter(
+        (r): r is PromiseFulfilledResult<{ strategy: string; signal: any }> =>
+          r.status === 'fulfilled',
+      )
+      .map((r) => r.value);
+    for (const r of settled) {
+      if (r.status === 'rejected') {
+        logger.error('Strategy evaluation failed', { error: (r.reason as Error).message });
+      }
+    }
 
     const fmtName = (s: string): string => {
       const map: Record<string, string> = {
@@ -214,5 +225,4 @@ export class StrategyEngine {
       },
     };
   }
-
 }

@@ -32,7 +32,7 @@ function toRawOrderBook(ccxtOrderBook: {
   };
 }
 
-function toRawCandle(ccxtCandle: number[]): RawCandle {
+export function toRawCandle(ccxtCandle: number[]): RawCandle {
   return {
     timestamp: ccxtCandle[0],
     open: ccxtCandle[1],
@@ -62,8 +62,8 @@ export class MarketDataModule {
   async fetchAndSanitize(): Promise<SanitizedData> {
     const [ccxtOrderBook, ccxtTrades, ccxtCandles] = await Promise.all([
       this.connector.fetchOrderBook(this.symbol, 50),
-      this.connector.fetchTrades?.(this.symbol, 50) ?? Promise.resolve([]),
-      this.connector.fetchOHLCV?.(this.symbol, '1m', MAX_CANDLES) ?? Promise.resolve([]),
+      this.connector.fetchTrades(this.symbol, 50),
+      this.connector.fetchOHLCV(this.symbol, '1m', MAX_CANDLES),
     ]);
 
     const orderBook = toRawOrderBook(ccxtOrderBook);
@@ -72,7 +72,7 @@ export class MarketDataModule {
       timestamp: t.timestamp ?? Date.now(),
       price: t.price,
       amount: t.amount,
-       side: t.side ?? 'unknown',
+      side: t.side ?? 'unknown',
     }));
     const candles: RawCandle[] = ((ccxtCandles as number[][]) ?? []).map(toRawCandle);
 
@@ -128,18 +128,5 @@ export class MarketDataModule {
       this.tradingConfig,
       this.symbol,
     );
-  }
-
-  getManipulationReport(): Promise<ManipulationReport> {
-    return this.runManipulationChecks();
-  }
-
-  getSnapshot(): SanitizedData {
-    return {
-      trades: this.recentTrades,
-      orderBook: this.orderBookHistory[this.orderBookHistory.length - 1] ?? null,
-      candles: this.candles,
-      flags: [],
-    };
   }
 }

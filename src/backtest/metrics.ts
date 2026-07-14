@@ -28,8 +28,8 @@ export function computeMetrics(
   const grossLoss = Math.abs(losingTrades.reduce((s, t) => s + t.pnl, 0));
   const profitFactor = grossLoss > 0 ? grossProfit / grossLoss : grossProfit > 0 ? Infinity : 0;
 
-  const maxDrawdown = Math.max(...equityCurve.map((p) => p.drawdown), 0);
-  const maxDrawdownPercent = Math.max(...equityCurve.map((p) => p.drawdownPercent), 0);
+  const maxDrawdown = equityCurve.reduce((max, p) => Math.max(max, p.drawdown), 0);
+  const maxDrawdownPercent = equityCurve.reduce((max, p) => Math.max(max, p.drawdownPercent), 0);
 
   const returns = equityCurve.map((p, i) => {
     if (i === 0) return 0;

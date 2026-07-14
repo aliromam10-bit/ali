@@ -7,9 +7,11 @@ import {
   type OrderBookLevel,
 } from './types';
 import { type TradingConfig } from '../config/trading';
-import { logManipulation } from '../utils';
+import { logger, logManipulation } from '../utils';
 import { ReasoningFeed } from '../reasoning/feed';
 import ccxt from 'ccxt';
+
+const exchangeCache = new Map<string, any>();
 
 interface DetectorContext {
   symbol: string;
@@ -63,8 +65,9 @@ export async function runManipulationChecks(
   );
 
   if (spoofFlags.length > 0) {
-    const maxSeverity = Math.max(
-      ...spoofFlags.map((f) => (f.severity === 'high' ? 70 : f.severity === 'medium' ? 40 : 20)),
+    const maxSeverity = spoofFlags.reduce(
+      (m, f) => Math.max(m, f.severity === 'high' ? 70 : f.severity === 'medium' ? 40 : 20),
+      0,
     );
     confidenceScores.push({
       detector: 'spoofing',
@@ -78,8 +81,9 @@ export async function runManipulationChecks(
     );
   }
   if (washFlags.length > 0) {
-    const maxSeverity = Math.max(
-      ...washFlags.map((f) => (f.severity === 'high' ? 80 : f.severity === 'medium' ? 50 : 25)),
+    const maxSeverity = washFlags.reduce(
+      (m, f) => Math.max(m, f.severity === 'high' ? 80 : f.severity === 'medium' ? 50 : 25),
+      0,
     );
     confidenceScores.push({
       detector: 'wash_trading',
@@ -105,8 +109,9 @@ export async function runManipulationChecks(
     );
   }
   if (liqFlags.length > 0) {
-    const maxSev = Math.max(
-      ...liqFlags.map((f) => (f.severity === 'high' ? 60 : f.severity === 'medium' ? 35 : 15)),
+    const maxSev = liqFlags.reduce(
+      (m, f) => Math.max(m, f.severity === 'high' ? 60 : f.severity === 'medium' ? 35 : 15),
+      0,
     );
     confidenceScores.push({ detector: 'low_liquidity', score: maxSev, reason: 'thin order book' });
     feed.push(
@@ -162,7 +167,8 @@ export async function runManipulationChecks(
         symbol,
       );
     }
-  } catch {
+  } catch (e) {
+    logger.warn('Funding rate check failed', { error: (e as Error).message });
     feed.push('MANIPULATION', `⚠ Funding rate check failed`, symbol);
   }
   try {
@@ -175,7 +181,8 @@ export async function runManipulationChecks(
         symbol,
       );
     }
-  } catch {
+  } catch (e) {
+    logger.warn('Cross-exchange divergence check failed', { error: (e as Error).message });
     feed.push('MANIPULATION', `⚠ Cross-exchange divergence check failed`, symbol);
   }
 
@@ -230,13 +237,9 @@ export function detectSpoofing(ctx: DetectorContext, config: TradingConfig): Man
   ];
 
   const bidAvg =
-    latest.bids.length > 0
-      ? latest.bids.reduce((s, l) => s + l.amount, 0) / latest.bids.length
-      : 0;
+    latest.bids.length > 0 ? latest.bids.reduce((s, l) => s + l.amount, 0) / latest.bids.length : 0;
   const askAvg =
-    latest.asks.length > 0
-      ? latest.asks.reduce((s, l) => s + l.amount, 0) / latest.asks.length
-      : 0;
+    latest.asks.length > 0 ? latest.asks.reduce((s, l) => s + l.amount, 0) / latest.asks.length : 0;
 
   for (const level of allLevels) {
     const sideAvg = level.side === 'bid' ? bidAvg : askAvg;
@@ -355,14 +358,16 @@ export function detectLowLiquidity(
   const lowThreshold = isDemo ? 25000 : 300000;
 
   let severity: 'low' | 'medium' | 'high' = 'low';
-  if (bidDepthUsd < highThreshold || askDepthUsd < highThreshold || spreadPercent > 0.01) severity = 'high';
+  if (bidDepthUsd < highThreshold || askDepthUsd < highThreshold || spreadPercent > 0.01)
+    severity = 'high';
   else if (
     bidDepthUsd < mediumDepthMultiplier * mid ||
     askDepthUsd < mediumDepthMultiplier * mid ||
     spreadPercent > 0.005
   )
     severity = 'medium';
-  else if (bidDepthUsd < lowThreshold || askDepthUsd < lowThreshold || spreadPercent > 0.003) severity = 'low';
+  else if (bidDepthUsd < lowThreshold || askDepthUsd < lowThreshold || spreadPercent > 0.003)
+    severity = 'low';
   else return flags;
   flags.push(
     makeFlag('low_liquidity', severity, ctx, {
@@ -478,9 +483,13 @@ export async function detectFundingRateSpike(
   demo: boolean,
 ): Promise<{ detector: string; score: number; reason: string } | null> {
   try {
-    const exchange = new ccxt.bybit({ enableRateLimit: true });
-    if (demo && typeof (exchange as any).enableDemoTrading === 'function') {
-      (exchange as any).enableDemoTrading(true);
+    let exchange = exchangeCache.get('bybit_funding');
+    if (!exchange) {
+      exchange = new ccxt.bybit({ enableRateLimit: true });
+      if (demo && typeof (exchange as any).enableDemoTrading === 'function') {
+        (exchange as any).enableDemoTrading(true);
+      }
+      exchangeCache.set('bybit_funding', exchange);
     }
     let fundingRates: any;
     try {
@@ -499,7 +508,9 @@ export async function detectFundingRateSpike(
         reason: `funding rate ${(rate * 100).toFixed(4)}% exceeds threshold`,
       };
     }
-  } catch {}
+  } catch (e) {
+    logger.warn('Funding rate detection error', { error: (e as Error).message });
+  }
   return null;
 }
 
@@ -510,15 +521,23 @@ export async function detectCrossExchangeDivergence(
 ): Promise<{ detector: string; score: number; reason: string } | null> {
   if (!config.manipulation.referenceExchange) return null;
   try {
-    const refExchange = new (ccxt as any)[config.manipulation.referenceExchange]({
-      enableRateLimit: true,
-    });
-    const primaryEx = new ccxt.bybit({
-      enableRateLimit: true,
-      options: { defaultType: 'swap' },
-    });
-    if (demo && typeof (primaryEx as any).enableDemoTrading === 'function') {
-      (primaryEx as any).enableDemoTrading(true);
+    let refExchange = exchangeCache.get('ref_' + config.manipulation.referenceExchange);
+    if (!refExchange) {
+      refExchange = new (ccxt as any)[config.manipulation.referenceExchange]({
+        enableRateLimit: true,
+      });
+      exchangeCache.set('ref_' + config.manipulation.referenceExchange, refExchange);
+    }
+    let primaryEx = exchangeCache.get('bybit_cross');
+    if (!primaryEx) {
+      primaryEx = new ccxt.bybit({
+        enableRateLimit: true,
+        options: { defaultType: 'swap' },
+      });
+      if (demo && typeof (primaryEx as any).enableDemoTrading === 'function') {
+        (primaryEx as any).enableDemoTrading(true);
+      }
+      exchangeCache.set('bybit_cross', primaryEx);
     }
     const [primaryTicker, refTicker] = await Promise.all([
       primaryEx.fetchTicker(symbol),
@@ -535,6 +554,8 @@ export async function detectCrossExchangeDivergence(
         reason: `${(divergence * 100).toFixed(3)}% divergence from ${config.manipulation.referenceExchange}`,
       };
     }
-  } catch {}
+  } catch (e) {
+    logger.warn('Cross-exchange divergence detection error', { error: (e as Error).message });
+  }
   return null;
 }

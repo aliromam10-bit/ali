@@ -1,5 +1,6 @@
 import { type IStrategy } from '../strategy/types';
 import { type RiskConfig } from '../risk/types';
+import { type TradingConfig } from '../config/trading';
 
 export interface BacktestConfig {
   symbol: string;
@@ -7,6 +8,7 @@ export interface BacktestConfig {
   startDate?: number;
   endDate?: number;
   riskConfig: RiskConfig;
+  tradingConfig?: TradingConfig;
 }
 
 export interface BacktestTrade {

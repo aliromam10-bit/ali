@@ -65,7 +65,7 @@ export class ObvConfirmationStrategy implements IStrategy {
         strategy: this.name,
         confidence: 0.5,
         metadata: { obv: currentObv, obvEma: currentObvEma, cross: 'bullish' },
-        reason: 'OBV confirming price trend (bullish)',
+        reason: 'OBV crossed above EMA — bullish momentum',
       };
     }
     if (currentObv < currentObvEma && prevObv >= obvValues[obvValues.length - 3]) {
@@ -76,7 +76,7 @@ export class ObvConfirmationStrategy implements IStrategy {
         strategy: this.name,
         confidence: 0.5,
         metadata: { obv: currentObv, obvEma: currentObvEma, cross: 'bearish' },
-        reason: 'OBV diverging from price (bearish)',
+        reason: 'OBV crossed below EMA — bearish momentum',
       };
     }
 

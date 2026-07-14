@@ -1,7 +1,5 @@
 import type { TradeSignal } from '../strategy/types';
 
-export { type TradeSignal };
-
 export interface RiskConfig {
   maxRiskPerTrade: number;
   maxDailyLoss: number;

@@ -1,6 +1,8 @@
 import WebSocket from 'ws';
 import { logger } from '../utils';
 import { ReasoningFeed } from '../reasoning/feed';
+import crypto from 'crypto';
+import { type OrderBookLevel } from './types';
 
 export interface RealtimeTicker {
   symbol: string;
@@ -30,14 +32,9 @@ export interface RealtimeKline {
   turnover: number;
 }
 
-export interface RealtimeOrderBookLevel {
-  price: number;
-  amount: number;
-}
-
 export interface RealtimeOrderBook {
-  bids: RealtimeOrderBookLevel[];
-  asks: RealtimeOrderBookLevel[];
+  bids: OrderBookLevel[];
+  asks: OrderBookLevel[];
   timestamp: number;
 }
 
@@ -48,22 +45,69 @@ export interface RealtimeTrade {
   timestamp: number;
 }
 
+export interface PositionUpdate {
+  symbol: string;
+  side: string;
+  size: number;
+  entryPrice: number;
+  markPrice: number;
+  unrealisedPnl: number;
+  realisedPnl: number;
+  liquidationPrice: number;
+  leverage: string;
+  timestamp: number;
+}
+
+export interface WalletUpdate {
+  accountType: string;
+  totalEquity: string;
+  walletBalance: string;
+  unrealisedPnl: string;
+  coin: { coin: string; equity: string; walletBalance: string }[];
+}
+
+export interface ProtectiveOrderHit {
+  symbol: string;
+  side: 'Buy' | 'Sell';
+  orderId: string;
+  stopOrderType: 'StopLoss' | 'TakeProfit' | '';
+  filledAmount: number;
+  fillPrice: number;
+  timestamp: number;
+}
+
 type DataHandler = (data: any) => void;
+
+const PUBLIC_URL = 'wss://stream.bybit.com/v5/public/linear';
+const PRIVATE_URL = 'wss://stream.bybit.com/v5/private';
+const FALLBACK_URL = 'wss://stream.bybit.com/contract/usdt/public/v3';
+const PING_INTERVAL = 20_000;
+const MAX_RECONNECT_DELAY = 30_000;
+const PRIVATE_TOPICS = new Set(['position', 'wallet', 'execution', 'order']);
 
 export class BybitRealtime {
   private ws: WebSocket | null = null;
-  private wsUrl: string;
-  private isDemo: boolean;
-  private subscribed = false;
+  private privateWs: WebSocket | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private reconnectAttempt = 0;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
-  private handlers: Map<string, Set<DataHandler>> = new Map();
-  private lastTicker: Map<string, RealtimeTicker> = new Map();
-  private lastKlines: Map<string, RealtimeKline> = new Map();
-  private lastOrderBook: Map<string, RealtimeOrderBook> = new Map();
-  constructor(demo: boolean) {
-    this.isDemo = demo;
-    this.wsUrl = 'wss://stream.bybit.com/v5/public/linear';
+  private privatePingTimer: ReturnType<typeof setInterval> | null = null;
+  private handlers = new Map<string, Set<DataHandler>>();
+  private lastTicker = new Map<string, RealtimeTicker>();
+  private lastKlines = new Map<string, RealtimeKline>();
+  private lastOrderBook = new Map<string, RealtimeOrderBook>();
+  private lastTrades: RealtimeTrade[] = [];
+  private subscribedTopics = new Set<string>();
+  private apiKey: string;
+  private apiSecret: string;
+  private positionUpdate: PositionUpdate | null = null;
+  private walletUpdate: WalletUpdate | null = null;
+  private authenticated = false;
+  private useFallback = false;
+
+  constructor(apiKey: string, apiSecret: string) {
+    this.apiKey = apiKey;
+    this.apiSecret = apiSecret;
   }
 
   on(event: string, handler: DataHandler): void {
@@ -77,83 +121,359 @@ export class BybitRealtime {
 
   private emit(type: string, data: any): void {
     this.handlers.get(type)?.forEach((h) => {
-      try { h(data); } catch { }
+      try {
+        h(data);
+      } catch (e) {
+        logger.warn('Handler error', { type, error: (e as Error).message });
+      }
     });
   }
 
-  private getLastTicker(symbol: string): RealtimeTicker | undefined {
+  getLatestTicker(symbol: string): RealtimeTicker | undefined {
     return this.lastTicker.get(symbol);
   }
 
-  private getLastKline(symbol: string, interval: string): RealtimeKline | undefined {
+  getLatestKline(symbol: string, interval: string): RealtimeKline | undefined {
     return this.lastKlines.get(`${symbol}_${interval}`);
   }
 
-  private getLastOrderBook(symbol: string): RealtimeOrderBook | undefined {
+  getLatestOrderBook(symbol: string): RealtimeOrderBook | undefined {
     return this.lastOrderBook.get(symbol);
   }
 
-  connect(): void {
-    if (this.ws && this.ws.readyState === WebSocket.OPEN) return;
-
-    this.ws = new WebSocket(this.wsUrl);
-
-    this.ws.onopen = () => {
-      logger.info('Bybit WebSocket connected');
-      ReasoningFeed.getInstance().push('DATA', '🔌 WebSocket connected to Bybit');
-
-      if (this.subscribed) {
-        this.resubscribe();
-      }
-
-      this.pingTimer = setInterval(() => {
-        if (this.ws?.readyState === WebSocket.OPEN) {
-          this.ws.send(JSON.stringify({ op: 'ping' }));
-        }
-      }, 20_000);
-    };
-
-    this.ws.onmessage = (event) => {
-      try {
-        const msg = JSON.parse(event.data.toString());
-
-        if (msg.op === 'pong') return;
-        if (msg.type === 'snapshot' || msg.type === 'delta') {
-          this.handleOrderBook(msg);
-          return;
-        }
-        if (!msg.data) return;
-        const topic: string = msg.topic || '';
-        const topicParts = topic.split('.');
-        const topicSymbol = topicParts[topicParts.length - 1] || '';
-
-        if (topic.startsWith('tickers.')) {
-          this.handleTicker(msg.data, topicSymbol);
-        } else if (topic.startsWith('kline.')) {
-          this.handleKline(msg.data, topicSymbol);
-        } else if (topic.startsWith('publicTrade.')) {
-          this.handleTrade(msg.data, topicSymbol);
-        }
-      } catch { }
-    };
-
-    this.ws.onclose = () => {
-      logger.warn('Bybit WebSocket disconnected, reconnecting...');
-      if (this.pingTimer) clearInterval(this.pingTimer);
-      this.reconnectTimer = setTimeout(() => this.connect(), 3000);
-    };
-
-    this.ws.onerror = (err: any) => {
-      const errMsg = err?.message || err?.reason || JSON.stringify(err) || 'Unknown WebSocket error';
-      logger.error('Bybit WebSocket error', { error: errMsg });
-    };
+  getLatestTrades(): RealtimeTrade[] {
+    return this.lastTrades;
   }
 
-  private handleTicker(data: any, topicSymbol = ''): void {
+  getPositionUpdate(): PositionUpdate | null {
+    return this.positionUpdate;
+  }
+
+  getWalletUpdate(): WalletUpdate | null {
+    return this.walletUpdate;
+  }
+
+  isConnected(): boolean {
+    return this.ws?.readyState === WebSocket.OPEN || this.privateWs?.readyState === WebSocket.OPEN;
+  }
+
+  connect(): void {
+    this.authenticated = false;
+    this.useFallback = false;
+    this.doConnect();
+    this.connectPrivate();
+  }
+
+  private setupWebSocket(
+    url: string,
+    handlers: {
+      onOpen: () => void;
+      onMessage: (msg: any) => void;
+      onClose?: () => void;
+    },
+    onUnexpectedResponse?: (response: any) => void,
+  ): WebSocket {
+    const ws = new WebSocket(url);
+    let pingTimer: ReturnType<typeof setInterval> | null = null;
+
+    ws.on('open', () => {
+      logger.info('✓ WebSocket Connected', { url });
+      ReasoningFeed.getInstance().push('DATA', `🔌 ✓ WebSocket connected: ${url}`);
+      this.reconnectAttempt = 0;
+
+      pingTimer = setInterval(() => {
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ op: 'ping' }));
+        }
+      }, PING_INTERVAL);
+
+      handlers.onOpen();
+    });
+
+    ws.on('message', (data: Buffer) => {
+      try {
+        const msg = JSON.parse(data.toString());
+        if (msg.op === 'pong') return;
+        handlers.onMessage(msg);
+      } catch (e) {
+        logger.warn('WS message parse error', { error: (e as Error).message });
+      }
+    });
+
+    if (onUnexpectedResponse) {
+      ws.on('unexpected-response', (_request: any, response: any) => {
+        onUnexpectedResponse(response);
+      });
+    }
+
+    ws.on('error', (err: Error & { code?: string }) => {
+      const errMsg =
+        `${err.message || ''} ${err.code ? `(code: ${err.code})` : ''}`.trim() || 'Unknown error';
+      logger.error('WebSocket error', { url, error: errMsg });
+    });
+
+    ws.on('close', (code: number, reason: Buffer) => {
+      const reasonStr = reason?.toString() || `code ${code}`;
+      logger.warn('WebSocket disconnected', { url, code, reason: reasonStr });
+      if (pingTimer) clearInterval(pingTimer);
+      handlers.onClose?.();
+    });
+
+    return ws;
+  }
+
+  private doConnect(): void {
+    if (
+      this.ws &&
+      (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)
+    )
+      return;
+
+    const url = this.useFallback ? FALLBACK_URL : PUBLIC_URL;
+
+    this.ws = this.setupWebSocket(
+      url,
+      {
+        onOpen: () => {
+          this.resubscribePublic();
+        },
+        onMessage: (msg) => {
+          if (msg.success === true && msg.op === 'subscribe') return;
+          if (msg.success === false && msg.op === 'subscribe') {
+            logger.error('Subscription failed', { error: msg.ret_msg, topics: msg.args });
+            ReasoningFeed.getInstance().push('DATA', `❌ Subscription failed: ${msg.ret_msg}`);
+            return;
+          }
+
+          if (msg.type === 'snapshot' || msg.type === 'delta') {
+            this.handleOrderBook(msg);
+            return;
+          }
+
+          if (!msg.data && !msg.topic) return;
+          const topic: string = msg.topic || '';
+
+          if (topic.startsWith('tickers.')) {
+            this.handleTicker(msg.data, topic);
+          } else if (topic.startsWith('kline.')) {
+            this.handleKline(msg.data, topic);
+          } else if (topic.startsWith('publicTrade.')) {
+            this.handleTrade(msg.data);
+          }
+        },
+        onClose: () => {
+          this.scheduleReconnect();
+        },
+      },
+      (response) => {
+        let body = '';
+        response.on('data', (chunk: Buffer) => {
+          body += chunk.toString();
+        });
+        response.on('end', () => {
+          const statusCode = response.statusCode;
+          const statusMessage = response.statusMessage || '';
+          logger.error(`WebSocket server returned ${statusCode} ${statusMessage}`, {
+            url,
+            statusCode,
+            statusMessage,
+            body: body.slice(0, 300),
+          });
+
+          this.ws?.removeAllListeners();
+          this.ws = null;
+
+          if (!this.useFallback) {
+            this.useFallback = true;
+            logger.info('Trying fallback WebSocket URL...');
+            this.doConnect();
+          } else {
+            logger.error('Both WebSocket URLs failed, retrying primary in 30s');
+            this.reconnectTimer = setTimeout(() => {
+              this.useFallback = false;
+              this.doConnect();
+            }, 30000);
+          }
+        });
+        response.resume();
+      },
+    );
+  }
+
+  private connectPrivate(): void {
+    if (!this.apiKey || !this.apiSecret) return;
+
+    if (
+      this.privateWs &&
+      (this.privateWs.readyState === WebSocket.OPEN ||
+        this.privateWs.readyState === WebSocket.CONNECTING)
+    )
+      return;
+
+    this.privateWs = this.setupWebSocket(PRIVATE_URL, {
+      onOpen: () => {
+        this.authenticatePrivate();
+      },
+      onMessage: (msg) => {
+        if (msg.op === 'auth') {
+          if (msg.success === true) {
+            this.authenticated = true;
+            logger.info('✓ Private WebSocket authenticated successfully');
+            ReasoningFeed.getInstance().push('DATA', '✅ ✓ Private WS authenticated');
+            this.resubscribePrivate();
+          } else {
+            logger.error('Private WebSocket auth failed — private features unavailable', {
+              error: msg.ret_msg,
+            });
+            ReasoningFeed.getInstance().push('DATA', `⚠️ Private WS auth failed: ${msg.ret_msg}`);
+          }
+          return;
+        }
+
+        if (msg.success === true && msg.op === 'subscribe') {
+          logger.info('✓ Private Subscribed Successfully', { topics: msg.args });
+          return;
+        }
+        if (msg.success === false && msg.op === 'subscribe') {
+          logger.error('Private subscription failed', { error: msg.ret_msg, topics: msg.args });
+          return;
+        }
+
+        if (!msg.data && !msg.topic) return;
+        const topic: string = msg.topic || '';
+
+        if (topic === 'position') {
+          this.handlePosition(msg.data);
+        } else if (topic === 'wallet') {
+          this.handleWallet(msg.data);
+        } else if (topic === 'order') {
+          this.handleOrder(msg.data);
+        } else if (topic === 'execution') {
+          this.handleExecution(msg.data);
+        }
+      },
+      onClose: () => {
+        setTimeout(() => this.connectPrivate(), 5000);
+      },
+    });
+  }
+
+  private authenticatePrivate(): void {
+    if (!this.privateWs || this.privateWs.readyState !== WebSocket.OPEN) return;
+
+    const expires = Date.now() + 10000;
+    const signStr = `GET/realtime${expires}`;
+    const signature = crypto.createHmac('sha256', this.apiSecret).update(signStr).digest('hex');
+
+    this.privateWs.send(JSON.stringify({ op: 'auth', args: [this.apiKey, expires, signature] }));
+    logger.info('Private WebSocket auth sent');
+  }
+
+  private resubscribePublic(): void {
+    const publicTopics = [...this.subscribedTopics].filter((t) => !PRIVATE_TOPICS.has(t));
+    if (publicTopics.length > 0) {
+      this.sendSubscribe(this.ws, publicTopics);
+    }
+  }
+
+  private resubscribePrivate(): void {
+    const privateTopics = [...this.subscribedTopics].filter((t) => PRIVATE_TOPICS.has(t));
+    if (privateTopics.length > 0) {
+      this.sendSubscribe(this.privateWs, privateTopics);
+    }
+  }
+
+  private scheduleReconnect(): void {
+    this.reconnectAttempt++;
+    const delay = Math.min(
+      1000 * Math.pow(2, Math.min(this.reconnectAttempt, 5)),
+      MAX_RECONNECT_DELAY,
+    );
+    logger.info(`WebSocket reconnecting in ${delay}ms (attempt ${this.reconnectAttempt})`);
+
+    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = setTimeout(() => {
+      this.useFallback = false;
+      this.authenticated = false;
+      this.orderBookCache.clear();
+      this.lastTrades = [];
+      this.doConnect();
+    }, delay);
+  }
+
+  private sendSubscribe(ws: WebSocket | null, topics: string[]): void {
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    ws.send(JSON.stringify({ op: 'subscribe', args: topics }));
+  }
+
+  private queueOrSend(topics: string[]): void {
+    for (const t of topics) this.subscribedTopics.add(t);
+
+    const isPrivate = topics.some((t) => PRIVATE_TOPICS.has(t));
+    const ws = isPrivate ? this.privateWs : this.ws;
+
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+
+    this.sendSubscribe(ws, topics);
+  }
+
+  subscribeTicker(symbol: string): void {
+    this.queueOrSend([`tickers.${symbol}`]);
+  }
+
+  subscribeKline(symbol: string, interval: string): void {
+    this.queueOrSend([`kline.${interval}.${symbol}`]);
+  }
+
+  subscribeOrderBook(symbol: string): void {
+    this.queueOrSend([`orderbook.200.${symbol}`]);
+  }
+
+  subscribeTrades(symbol: string): void {
+    this.queueOrSend([`publicTrade.${symbol}`]);
+  }
+
+  subscribePositions(): void {
+    this.queueOrSend(['position']);
+  }
+
+  subscribeWallet(): void {
+    this.queueOrSend(['wallet']);
+  }
+
+  subscribeExecution(): void {
+    this.queueOrSend(['execution']);
+  }
+
+  subscribeOrder(): void {
+    this.queueOrSend(['order']);
+  }
+
+  disconnect(): void {
+    this.reconnectAttempt = 999;
+    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    if (this.pingTimer) clearInterval(this.pingTimer);
+    if (this.privatePingTimer) clearInterval(this.privatePingTimer);
+    if (this.ws) {
+      try {
+        this.ws.close();
+      } catch {}
+      this.ws = null;
+    }
+    if (this.privateWs) {
+      try {
+        this.privateWs.close();
+      } catch {}
+      this.privateWs = null;
+    }
+  }
+
+  private handleTicker(data: any, topic: string): void {
+    const symbol = topic.replace('tickers.', '');
     const items = Array.isArray(data) ? data : [data];
     for (const item of items) {
       const ticker: RealtimeTicker = {
-        symbol: item.symbol || topicSymbol,
+        symbol: item.symbol || symbol,
         lastPrice: parseFloat(item.lastPrice) || 0,
         indexPrice: parseFloat(item.indexPrice) || 0,
         markPrice: parseFloat(item.markPrice) || 0,
@@ -172,13 +492,17 @@ export class BybitRealtime {
     }
   }
 
-  private handleKline(data: any, topicSymbol = ''): void {
+  private handleKline(data: any, topic: string): void {
+    const parts = topic.split('.');
+    const interval = parts[1] || '';
+    const symbol = parts[2] || '';
     const items = Array.isArray(data) ? data : [data];
     for (const item of items) {
       const kline: RealtimeKline = {
-        symbol: item.symbol || topicSymbol,
-        interval: item.interval || '',
-        timestamp: parseInt(item.timestamp) || parseInt(item.start) || parseInt(item.T) || Date.now(),
+        symbol: item.symbol || symbol,
+        interval: item.interval || interval,
+        timestamp:
+          parseInt(item.timestamp) || parseInt(item.start) || parseInt(item.T) || Date.now(),
         open: parseFloat(item.open) || parseFloat(item.o) || 0,
         high: parseFloat(item.high) || parseFloat(item.h) || 0,
         low: parseFloat(item.low) || parseFloat(item.l) || 0,
@@ -187,12 +511,14 @@ export class BybitRealtime {
         turnover: parseFloat(item.turnover) || parseFloat(item.qv) || 0,
       };
       const key = `${kline.symbol}_${kline.interval}`;
+      const prev = this.lastKlines.get(key);
+      if (prev && prev.timestamp === kline.timestamp && prev.close === kline.close) continue;
       this.lastKlines.set(key, kline);
       this.emit('kline', kline);
     }
   }
 
-  private handleTrade(data: any, topicSymbol = ''): void {
+  private handleTrade(data: any): void {
     const items = Array.isArray(data) ? data : [data];
     for (const item of items) {
       const trade: RealtimeTrade = {
@@ -201,6 +527,8 @@ export class BybitRealtime {
         side: item.side || item.S || 'Buy',
         timestamp: parseInt(item.timestamp) || parseInt(item.T) || Date.now(),
       };
+      this.lastTrades.unshift(trade);
+      if (this.lastTrades.length > 200) this.lastTrades = this.lastTrades.slice(0, 200);
       this.emit('trade', trade);
     }
   }
@@ -261,62 +589,113 @@ export class BybitRealtime {
     }
   }
 
-  subscribeTicker(symbol: string): void {
-    this.subscribe([`tickers.${symbol}`]);
-  }
-
-  subscribeKline(symbol: string, interval: string): void {
-    this.subscribe([`kline.${interval}.${symbol}`]);
-  }
-
-  subscribeOrderBook(symbol: string): void {
-    this.subscribe([`orderbook.200.${symbol}`]);
-  }
-
-  subscribeTrades(symbol: string): void {
-    this.subscribe([`publicTrade.${symbol}`]);
-  }
-
-  private subscribedTopics: string[] = [];
-
-  private subscribe(topics: string[]): void {
-    this.subscribedTopics.push(...topics);
-    this.subscribed = true;
-    if (this.ws?.readyState === WebSocket.OPEN) {
-      this.ws.send(JSON.stringify({
-        op: 'subscribe',
-        args: topics,
-      }));
+  private handleWallet(data: any): void {
+    const items = Array.isArray(data) ? data : [data];
+    for (const item of items) {
+      this.walletUpdate = {
+        accountType: item.accountType || '',
+        totalEquity: item.totalEquity || '0',
+        walletBalance: item.walletBalance || '0',
+        unrealisedPnl: item.unrealisedPnl || '0',
+        coin: item.coin || [],
+      };
+      this.emit('wallet', this.walletUpdate);
     }
   }
 
-  private resubscribe(): void {
-    if (this.subscribedTopics.length > 0 && this.ws?.readyState === WebSocket.OPEN) {
-      this.ws.send(JSON.stringify({
-        op: 'subscribe',
-        args: this.subscribedTopics,
-      }));
+  private handleExecution(data: any): void {
+    const items = Array.isArray(data) ? data : [data];
+    for (const item of items) {
+      if (item.execType === 'AdlTrade' || item.execType === 'Liquidation') {
+        logger.warn('Liquidation detected via execution WebSocket', {
+          symbol: item.symbol,
+          execType: item.execType,
+          execQty: item.execQty,
+          execPrice: item.execPrice,
+        });
+        this.emit('liquidation', {
+          symbol: item.symbol,
+          execType: item.execType,
+          filledAmount: parseFloat(item.execQty) || 0,
+          fillPrice: parseFloat(item.execPrice) || 0,
+          timestamp: Date.now(),
+        });
+      }
     }
+    this.emit('execution', data);
   }
 
-  disconnect(): void {
-    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
-    if (this.pingTimer) clearInterval(this.pingTimer);
-    if (this.ws) {
-      this.ws.close();
-      this.ws = null;
+  private handleOrder(data: any): void {
+    const items = Array.isArray(data) ? data : [data];
+    for (const item of items) {
+      const stopType: string = item.stopOrderType || '';
+      const orderStatus: string = item.orderStatus || '';
+      const isReduceOnly = item.reduceOnly === true;
+      const isFilled = orderStatus === 'Filled';
+
+      if (isReduceOnly && isFilled && (stopType === 'StopLoss' || stopType === 'TakeProfit')) {
+        const hit: ProtectiveOrderHit = {
+          symbol: item.symbol || '',
+          side: item.side || 'Sell',
+          orderId: item.orderId || '',
+          stopOrderType: stopType as 'StopLoss' | 'TakeProfit',
+          filledAmount: parseFloat(item.cumExecQty) || 0,
+          fillPrice: parseFloat(item.avgPrice) || 0,
+          timestamp: Date.now(),
+        };
+        logger.info('Protective order hit', {
+          type: stopType,
+          symbol: hit.symbol,
+          filledAmount: hit.filledAmount,
+          fillPrice: hit.fillPrice,
+        });
+        this.emit('sl_tp_hit', hit);
+      }
     }
+    this.emit('order', data);
   }
 
-  getLatestTicker(symbol: string): RealtimeTicker | undefined {
-    return this.lastTicker.get(symbol);
-  }
+  private prevPositionSizes = new Map<string, number>();
 
-  getLatestKline(symbol: string, interval: string): RealtimeKline | undefined {
-    return this.lastKlines.get(`${symbol}_${interval}`);
-  }
+  private handlePosition(data: any): void {
+    const items = Array.isArray(data) ? data : [data];
+    for (const item of items) {
+      this.positionUpdate = {
+        symbol: item.symbol || '',
+        side: item.side || '',
+        size: parseFloat(item.size) || 0,
+        entryPrice: parseFloat(item.entryPrice) || 0,
+        markPrice: parseFloat(item.markPrice) || 0,
+        unrealisedPnl: parseFloat(item.unrealisedPnl) || 0,
+        realisedPnl: parseFloat(item.realisedPnl) || 0,
+        liquidationPrice: parseFloat(item.liquidationPrice) || 0,
+        leverage: item.leverage || '1',
+        timestamp: Date.now(),
+      };
+      this.emit('position', this.positionUpdate);
 
-  getLatestOrderBook(symbol: string): RealtimeOrderBook | undefined {
-    return this.lastOrderBook.get(symbol);
+      const sym = item.symbol || '';
+      const prevSize = this.prevPositionSizes.get(sym) ?? 0;
+      const currSize = parseFloat(item.size) || 0;
+      this.prevPositionSizes.set(sym, currSize);
+
+      if (prevSize > 0 && currSize === 0) {
+        logger.info('Position fully closed via WebSocket', { symbol: sym });
+        this.emit('position_closed', { symbol: sym, timestamp: Date.now() });
+      } else if (prevSize > 0 && currSize < prevSize && currSize > 0) {
+        logger.info('Position partially reduced via WebSocket', {
+          symbol: sym,
+          prevSize,
+          currSize,
+          reducedBy: prevSize - currSize,
+        });
+        this.emit('position_partial_close', {
+          symbol: sym,
+          prevSize,
+          currSize,
+          timestamp: Date.now(),
+        });
+      }
+    }
   }
 }

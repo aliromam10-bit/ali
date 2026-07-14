@@ -76,15 +76,86 @@ async function main() {
   dashboard.setStrategyEngine(engine);
   dashboard.start();
 
+  const rt = dashboard.getRealtime();
+  rt.on('sl_tp_hit', (hit: any) => {
+    const positions = riskManager.getOpenPositions();
+    const match = positions.find((p) => p.symbol.includes(hit.symbol.replace('USDT', '')));
+    if (!match) return;
+
+    const isLong = match.side === 'BUY';
+    const rawPnl = isLong
+      ? (hit.fillPrice - match.entryPrice) * match.positionSize
+      : (match.entryPrice - hit.fillPrice) * match.positionSize;
+
+    const exitReason = hit.stopOrderType === 'StopLoss' ? 'stop_loss' : 'take_profit';
+    riskManager.closePosition(match.symbol, rawPnl);
+    dashboard.setOpenPositions(riskManager.getOpenPositions());
+    dashboard.setDailyPnl(riskManager.getDailyPnl());
+
+    logger.info('Position closed via WebSocket', {
+      symbol: match.symbol,
+      reason: exitReason,
+      pnl: rawPnl,
+    });
+    ReasoningFeed.getInstance().push(
+      'EXECUTION',
+      `${exitReason === 'stop_loss' ? '🛑' : '✅'} Position closed — ${exitReason} (PnL: ${rawPnl.toFixed(2)} USDT)`,
+      match.symbol,
+    );
+  });
+
+  rt.on('position_closed', (evt: any) => {
+    const positions = riskManager.getOpenPositions();
+    const match = positions.find((p) => p.symbol.includes(evt.symbol.replace('USDT', '')));
+    if (!match) return;
+
+    riskManager.closePosition(match.symbol, 0);
+    dashboard.setOpenPositions(riskManager.getOpenPositions());
+    dashboard.setDailyPnl(riskManager.getDailyPnl());
+
+    logger.warn('Position closed via WebSocket (likely manual)', {
+      symbol: match.symbol,
+    });
+    ReasoningFeed.getInstance().push(
+      'EXECUTION',
+      `👤 Position manually closed on ${match.symbol}`,
+      match.symbol,
+    );
+  });
+
+  rt.on('liquidation', (evt: any) => {
+    const match = riskManager
+      .getOpenPositions()
+      .find((p) => p.symbol.includes((evt.symbol || '').replace('USDT', '')));
+    if (!match) return;
+
+    riskManager.closePosition(match.symbol, 0);
+    dashboard.setOpenPositions(riskManager.getOpenPositions());
+    dashboard.setDailyPnl(riskManager.getDailyPnl());
+
+    logger.error('LIQUIDATION DETECTED', {
+      symbol: match.symbol,
+      filledAmount: evt.filledAmount,
+    });
+    ReasoningFeed.getInstance().push(
+      'EXECUTION',
+      `💀 LIQUIDATION: ${match.symbol} — ${evt.filledAmount} BTC liquidated`,
+      match.symbol,
+    );
+  });
+
   // --- Startup connection & leverage sequence ---
   const startupLog: string[] = [];
-  startupLog.push(`API key: ${config.bybit.apiKey ? `✓ loaded (${config.bybit.apiKey.slice(0, 2)}...${config.bybit.apiKey.slice(-4)})` : '✗ MISSING'}`);
+  startupLog.push(`API key: ${config.bybit.apiKey ? '✓ loaded' : '✗ MISSING'}`);
   startupLog.push(`API secret: ${config.bybit.apiSecret ? '✓ loaded' : '✗ MISSING'}`);
-  logger.info('Startup check — credentials', { hasKey: !!config.bybit.apiKey, hasSecret: !!config.bybit.apiSecret });
+  logger.info('Startup check — credentials', {
+    hasKey: !!config.bybit.apiKey,
+    hasSecret: !!config.bybit.apiSecret,
+  });
 
   const conn = await connector.testConnection();
   if (conn.ok) {
-    conn.message.split('\n').forEach(l => startupLog.push(l));
+    conn.message.split('\n').forEach((l) => startupLog.push(l));
     logger.info('Connection OK', { details: conn.message });
   } else {
     startupLog.push(`✗ ${conn.message}`);
@@ -112,7 +183,13 @@ async function main() {
     logger.error('Bot cannot start — connection failed');
   }
 
-  const pollInterval = setInterval(async () => {
+  let polling = false;
+  let stopped = false;
+  let pollTimer: ReturnType<typeof setTimeout> | null = null;
+
+  async function pollCycle(): Promise<void> {
+    if (polling || stopped) return;
+    polling = true;
     try {
       const sanitizedData = await marketData.fetchAndSanitize();
 
@@ -144,7 +221,6 @@ async function main() {
             price: entryPrice,
           });
 
-          // === CRITICAL FIX: Actually execute the approved signal ===
           const fillReport = await executor.execute(riskResult.approvedSignal);
 
           if (fillReport.status === 'filled' || fillReport.status === 'partial') {
@@ -164,6 +240,11 @@ async function main() {
               timestamp: Date.now(),
             };
             riskManager.openPosition(tradeRecord);
+
+            await executor.placeProtectiveOrders(
+              riskResult.approvedSignal,
+              fillReport.filledAmount,
+            );
 
             dashboard.setOpenPositions(riskManager.getOpenPositions());
             dashboard.setDailyPnl(riskManager.getDailyPnl());
@@ -190,12 +271,19 @@ async function main() {
       const msg = (err as Error).message;
       logger.error('Poll cycle error', { error: msg });
       ReasoningFeed.getInstance().push('SYSTEM', `⚠️ Cycle error: ${msg}`, 'BTC/USDT:USDT');
+    } finally {
+      polling = false;
+      if (!stopped) pollTimer = setTimeout(pollCycle, 15_000);
     }
-  }, 15_000);
+  }
 
-  process.on('SIGINT', () => {
-    clearInterval(pollInterval);
+  pollTimer = setTimeout(pollCycle, 1000);
+
+  process.on('SIGINT', async () => {
+    stopped = true;
+    if (pollTimer) clearTimeout(pollTimer);
     dashboard.stop();
+    await new Promise((r) => setTimeout(r, 100));
     logger.info('Bot stopped');
     process.exit(0);
   });

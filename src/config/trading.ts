@@ -3,6 +3,22 @@ export interface StrategyWeight {
   weight: number;
 }
 
+export const TREND_STRATEGIES = [
+  'ema_crossover',
+  'macd_crossover',
+  'adx_trend',
+  'atr_breakout',
+  'multi_timeframe',
+  'roc_momentum',
+];
+export const MEAN_REVERSION_STRATEGIES = [
+  'rsi_mean_reversion',
+  'bollinger_reversion',
+  'vwap_reversion',
+  'stochastic_momentum',
+];
+export const VOLATILITY_STRATEGIES = ['volatility_contraction'];
+
 export interface TradingConfig {
   strategyWeights: StrategyWeight[];
   consensusThreshold: number;

@@ -12,8 +12,13 @@ export function ema(values: number[], period: number): number[] {
 
 export function sma(values: number[], period: number): number[] {
   const result: number[] = [];
-  for (let i = period - 1; i < values.length; i++) {
-    result.push(values.slice(i - period + 1, i + 1).reduce((s, v) => s + v, 0) / period);
+  let sum = 0;
+  for (let i = 0; i < values.length; i++) {
+    sum += values[i];
+    if (i >= period - 1) {
+      result.push(sum / period);
+      sum -= values[i - period + 1];
+    }
   }
   return result;
 }
@@ -112,8 +117,12 @@ export function stochastic(
 ): { k: number[]; d: number[] } {
   const rawK: number[] = [];
   for (let i = period - 1; i < close.length; i++) {
-    const hh = Math.max(...high.slice(i - period + 1, i + 1));
-    const ll = Math.min(...low.slice(i - period + 1, i + 1));
+    let hh = -Infinity,
+      ll = Infinity;
+    for (let j = i - period + 1; j <= i; j++) {
+      if (high[j] > hh) hh = high[j];
+      if (low[j] < ll) ll = low[j];
+    }
     rawK.push(hh === ll ? 50 : ((close[i] - ll) / (hh - ll)) * 100);
   }
   const k = sma(rawK, smoothK);
@@ -139,13 +148,20 @@ export function bollinger(
   const middle = sma(values, period);
   const upper: number[] = [];
   const lower: number[] = [];
-  for (let i = period - 1; i < values.length; i++) {
-    const slice = values.slice(i - period + 1, i + 1);
-    const mean = slice.reduce((s, v) => s + v, 0) / period;
-    const variance = slice.reduce((s, v) => s + (v - mean) ** 2, 0) / period;
-    const std = Math.sqrt(variance);
-    upper.push(mean + stdDev * std);
-    lower.push(mean - stdDev * std);
+  let sum = 0;
+  let sumSq = 0;
+  for (let i = 0; i < values.length; i++) {
+    sum += values[i];
+    sumSq += values[i] ** 2;
+    if (i >= period - 1) {
+      const mean = sum / period;
+      const variance = sumSq / period - mean ** 2;
+      const std = Math.sqrt(Math.max(variance, 0));
+      upper.push(mean + stdDev * std);
+      lower.push(mean - stdDev * std);
+      sum -= values[i - period + 1];
+      sumSq -= values[i - period + 1] ** 2;
+    }
   }
   return { middle, upper, lower };
 }
@@ -172,11 +188,18 @@ export function obv(close: number[], volume: number[]): number[] {
 
 export function stddev(values: number[], period: number): number[] {
   const result: number[] = [];
-  for (let i = period - 1; i < values.length; i++) {
-    const slice = values.slice(i - period + 1, i + 1);
-    const mean = slice.reduce((s, v) => s + v, 0) / period;
-    const variance = slice.reduce((s, v) => s + (v - mean) ** 2, 0) / period;
-    result.push(Math.sqrt(variance));
+  let sum = 0;
+  let sumSq = 0;
+  for (let i = 0; i < values.length; i++) {
+    sum += values[i];
+    sumSq += values[i] ** 2;
+    if (i >= period - 1) {
+      const mean = sum / period;
+      const variance = sumSq / period - mean ** 2;
+      result.push(Math.sqrt(Math.max(variance, 0)));
+      sum -= values[i - period + 1];
+      sumSq -= values[i - period + 1] ** 2;
+    }
   }
   return result;
 }

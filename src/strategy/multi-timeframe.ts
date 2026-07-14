@@ -1,30 +1,9 @@
 import { type IStrategy, type TradeSignal } from './types';
 import { type SanitizedData } from '../data/types';
+import { toRawCandle } from '../data';
 import { ema } from './indicators';
 import { type TradingConfig } from '../config/trading';
 import { type BybitConnector } from '../exchange';
-
-function resampleCandles(
-  candles: SanitizedData['candles'],
-  targetCount: number,
-): SanitizedData['candles'] {
-  if (candles.length <= targetCount || targetCount <= 0) return candles;
-  const step = Math.max(1, Math.floor(candles.length / targetCount));
-  const result: SanitizedData['candles'] = [];
-  for (let i = candles.length - targetCount; i < candles.length; i += step) {
-    const group = candles.slice(Math.max(0, i - step + 1), i + 1);
-    if (group.length === 0) continue;
-    result.push({
-      timestamp: group[group.length - 1].timestamp,
-      open: group[0].open,
-      high: Math.max(...group.map((c) => c.high)),
-      low: Math.min(...group.map((c) => c.low)),
-      close: group[group.length - 1].close,
-      volume: group.reduce((s, c) => s + c.volume, 0),
-    });
-  }
-  return result;
-}
 
 export class MultiTimeframeConfirmationStrategy implements IStrategy {
   readonly name = 'multi_timeframe';
@@ -51,24 +30,16 @@ export class MultiTimeframeConfirmationStrategy implements IStrategy {
         this.connector.fetchOHLCV(symbol, tfConfig.higherTimeframe, 100),
       ]);
 
-      const toRaw = (ccxtCandles: number[][]) =>
-        ccxtCandles.map((c) => ({
-          timestamp: c[0],
-          open: c[1],
-          high: c[2],
-          low: c[3],
-          close: c[4],
-          volume: c[5],
-        }));
+      const toRaw = (ccxtCandles: number[][]) => ccxtCandles.map(toRawCandle);
 
       lowerData = { ...data, candles: toRaw(lowerCandles) };
       middleData = { ...data, candles: toRaw(middleCandles) };
       higherData = { ...data, candles: toRaw(higherCandles) };
     } catch {
-      const resampled = resampleCandles(data.candles, 80);
-      lowerData = { ...data, candles: resampled };
-      middleData = { ...data, candles: resampled };
-      higherData = { ...data, candles: resampled };
+      const last80 = data.candles.slice(-80);
+      lowerData = { ...data, candles: last80 };
+      middleData = { ...data, candles: last80 };
+      higherData = { ...data, candles: last80 };
     }
 
     const lowerCloses = lowerData.candles.map((c) => c.close);
@@ -89,13 +60,12 @@ export class MultiTimeframeConfirmationStrategy implements IStrategy {
 
     const sum = lowerTrend + middleTrend + higherTrend;
 
-    const tfToSignal = (t: number) => (t === 1 ? 'BUY' : 'SELL');
-    const lowerSignal = tfToSignal(lowerTrend);
-    const middleSignal = tfToSignal(middleTrend);
-    const higherSignal = tfToSignal(higherTrend);
-    const allAligned = lowerTrend === middleTrend && middleTrend === higherTrend;
-
     if (sum >= 2) {
+      const signal = (t: number) => (t === 1 ? 'BUY' : 'SELL');
+      const reason =
+        lowerTrend === middleTrend && middleTrend === higherTrend
+          ? `All timeframes aligned (${tfConfig.lowerTimeframe}/${tfConfig.middleTimeframe}/${tfConfig.higherTimeframe}: ${signal(lowerTrend)}/${signal(middleTrend)}/${signal(higherTrend)})`
+          : `Timeframes mixed (${tfConfig.lowerTimeframe}:${signal(lowerTrend)}, ${tfConfig.middleTimeframe}:${signal(middleTrend)}, ${tfConfig.higherTimeframe}:${signal(higherTrend)})`;
       return {
         type: 'BUY',
         symbol,
@@ -103,12 +73,15 @@ export class MultiTimeframeConfirmationStrategy implements IStrategy {
         strategy: this.name,
         confidence: sum / 3,
         metadata: { lowerTrend, middleTrend, higherTrend, alignment: 'bullish' },
-        reason: allAligned
-          ? `All timeframes aligned (${tfConfig.lowerTimeframe}/${tfConfig.middleTimeframe}/${tfConfig.higherTimeframe}: ${lowerSignal}/${middleSignal}/${higherSignal})`
-          : `Timeframes mixed (${tfConfig.lowerTimeframe}:${lowerSignal}, ${tfConfig.middleTimeframe}:${middleSignal}, ${tfConfig.higherTimeframe}:${higherSignal})`,
+        reason,
       };
     }
     if (sum <= -2) {
+      const signal = (t: number) => (t === 1 ? 'BUY' : 'SELL');
+      const reason =
+        lowerTrend === middleTrend && middleTrend === higherTrend
+          ? `All timeframes aligned (${tfConfig.lowerTimeframe}/${tfConfig.middleTimeframe}/${tfConfig.higherTimeframe}: ${signal(lowerTrend)}/${signal(middleTrend)}/${signal(higherTrend)})`
+          : `Timeframes mixed (${tfConfig.lowerTimeframe}:${signal(lowerTrend)}, ${tfConfig.middleTimeframe}:${signal(middleTrend)}, ${tfConfig.higherTimeframe}:${signal(higherTrend)})`;
       return {
         type: 'SELL',
         symbol,
@@ -116,9 +89,7 @@ export class MultiTimeframeConfirmationStrategy implements IStrategy {
         strategy: this.name,
         confidence: Math.abs(sum) / 3,
         metadata: { lowerTrend, middleTrend, higherTrend, alignment: 'bearish' },
-        reason: allAligned
-          ? `All timeframes aligned (${tfConfig.lowerTimeframe}/${tfConfig.middleTimeframe}/${tfConfig.higherTimeframe}: ${lowerSignal}/${middleSignal}/${higherSignal})`
-          : `Timeframes mixed (${tfConfig.lowerTimeframe}:${lowerSignal}, ${tfConfig.middleTimeframe}:${middleSignal}, ${tfConfig.higherTimeframe}:${higherSignal})`,
+        reason,
       };
     }
 

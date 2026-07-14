@@ -3,26 +3,27 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "build": "tsc",
+    "build": "tsc && node -e \"const f=require('fs');if(!f.existsSync('dist/dashboard/public'))f.mkdirSync('dist/dashboard/public',{recursive:true});f.copyFileSync('src/dashboard/public/index.html','dist/dashboard/public/index.html')\"",
     "start": "node dist/index.js",
     "dev": "ts-node src/index.ts",
     "lint": "eslint src/ --ext .ts",
     "lint:fix": "eslint src/ --ext .ts --fix",
     "format": "prettier --write \"src/**/*.ts\"",
-    "format:check": "prettier --check \"src/**/*.ts\""
+    "format:check": "prettier --check \"src/**/*.ts\"",
+    "test": "vitest run"
   },
   "dependencies": {
+    "@noble/hashes": "^1.7.1",
     "ccxt": "^4.4.0",
     "dotenv": "^16.4.7",
     "express": "^4.21.1",
-    "@noble/hashes": "^1.7.1",
     "winston": "^3.17.0",
     "ws": "^8.18.0"
   },
   "devDependencies": {
     "@types/express": "^5.0.0",
-    "@types/ws": "^8.5.13",
     "@types/node": "^22.10.0",
+    "@types/ws": "^8.5.13",
     "@typescript-eslint/eslint-plugin": "^8.16.0",
     "@typescript-eslint/parser": "^8.16.0",
     "eslint": "^8.57.0",
@@ -30,6 +31,7 @@
     "eslint-plugin-prettier": "^5.2.1",
     "prettier": "^3.4.1",
     "ts-node": "^10.9.2",
-    "typescript": "^5.7.2"
+    "typescript": "^5.7.2",
+    "vitest": "^4.1.10"
   }
 }

@@ -1,16 +1,20 @@
 import { type BybitConnector } from '../exchange';
 import { logger, logTrade, logRiskRejection } from '../utils';
 import { ReasoningFeed } from '../reasoning/feed';
+import type { TradeSignal } from '../strategy/types';
 import {
   type ApprovedTradeSignal,
   type RiskConfig,
   type RiskEvaluation,
   type TradeRecord,
-  type TradeSignal,
   defaultRiskConfig,
 } from './types';
 
-function computeTakeProfit(side: string, entryPrice: number, stopLoss: number): number {
+export function computeStopLossPrice(side: string, entryPrice: number, slPercent: number): number {
+  return side === 'BUY' ? entryPrice * (1 - slPercent) : entryPrice * (1 + slPercent);
+}
+
+export function computeTakeProfitPrice(side: string, entryPrice: number, stopLoss: number): number {
   const riskDistance = Math.abs(entryPrice - stopLoss) / entryPrice;
   const tpDistance = riskDistance * 2;
   return side === 'BUY' ? entryPrice * (1 + tpDistance) : entryPrice * (1 - tpDistance);
@@ -20,7 +24,6 @@ export class RiskManager {
   private readonly config: RiskConfig;
   private readonly connector: BybitConnector;
   private readonly feed: ReasoningFeed;
-  private dailyStartBalance: number | null = null;
   private dailyPnl = 0;
   private openPositions: TradeRecord[] = [];
   private currentDay: string = '';
@@ -56,7 +59,7 @@ export class RiskManager {
     }
 
     const stopLoss = this.computeStopLoss(signal.type, entryPrice);
-    const takeProfit = computeTakeProfit(signal.type, entryPrice, stopLoss);
+    const takeProfit = computeTakeProfitPrice(signal.type, entryPrice, stopLoss);
     const positionSize = this.computePositionSize(balance, entryPrice, stopLoss);
     const riskAmount = balance * this.config.maxRiskPerTrade;
 
@@ -188,15 +191,16 @@ export class RiskManager {
   }
 
   private computeStopLoss(side: string, entryPrice: number): number {
-    const slPercent = this.config.defaultStopLossPercent;
-    return side === 'BUY' ? entryPrice * (1 - slPercent) : entryPrice * (1 + slPercent);
+    return computeStopLossPrice(side, entryPrice, this.config.defaultStopLossPercent);
   }
 
   private computePositionSize(balance: number, entryPrice: number, stopLoss: number): number {
     const riskAmount = balance * this.config.maxRiskPerTrade;
     const priceDistance = Math.abs(entryPrice - stopLoss);
     if (priceDistance === 0) return 0;
-    return riskAmount / priceDistance;
+    const rawSize = riskAmount / priceDistance;
+    const maxSizeByBalance = balance / entryPrice;
+    return Math.min(rawSize, maxSizeByBalance);
   }
 
   private async fetchUsdtBalance(): Promise<number | null> {
@@ -204,18 +208,14 @@ export class RiskManager {
       const balance = await this.connector.fetchBalance();
       const account = (balance.info as any)?.result?.list?.[0];
       if (account?.totalAvailableBalance != null) {
-        const result = Number(account.totalAvailableBalance);
-        logger.info('Risk: using totalAvailableBalance', { balance: result });
-        return result;
+        return Number(account.totalAvailableBalance);
       }
       const usdt = balance.USDT;
       if (!usdt) {
         logger.warn('Risk: no USDT balance found');
         return null;
       }
-      const result = (usdt.free ?? 0) + (usdt.used ?? 0);
-      logger.info('Risk: using USDT free+used', { balance: result });
-      return result;
+      return (usdt.free ?? 0) + (usdt.used ?? 0);
     } catch (err) {
       logger.error('Risk: fetchUsdtBalance failed', { error: (err as Error).message });
       return null;
@@ -227,7 +227,6 @@ export class RiskManager {
     if (this.currentDay !== today) {
       this.currentDay = today;
       this.dailyPnl = 0;
-      this.dailyStartBalance = null;
       logger.info('Daily P&L reset for new trading day', { date: today });
     }
   }

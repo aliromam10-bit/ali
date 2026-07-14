@@ -1,4 +1,4 @@
-import { sha256 } from '@noble/hashes/sha2.js';
+import crypto from 'crypto';
 import ccxt, {
   type bybit as BybitExchange,
   type Balances,
@@ -9,12 +9,7 @@ import ccxt, {
 } from 'ccxt';
 import { type AppConfig } from '../config';
 import { logger } from '../utils';
-
-const FUTURES_SYMBOL = 'BTC/USDT:USDT';
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
+import { sleep } from '../utils/helpers';
 
 async function withRetry<T>(fn: () => Promise<T>, maxRetries = 3): Promise<T> {
   let lastError: any;
@@ -61,11 +56,9 @@ async function withRetry<T>(fn: () => Promise<T>, maxRetries = 3): Promise<T> {
 export class BybitConnector {
   private exchange: BybitExchange;
   private config: AppConfig;
-  private perpSymbol: string;
 
   constructor(config: AppConfig) {
     this.config = config;
-    this.perpSymbol = FUTURES_SYMBOL;
     this.exchange = this.build(config);
   }
 
@@ -84,11 +77,6 @@ export class BybitConnector {
     }
 
     return exchange;
-  }
-
-  reconnect(config: AppConfig): void {
-    this.config = config;
-    this.exchange = this.build(config);
   }
 
   async init(symbol: string): Promise<{ ok: boolean; message: string }> {
@@ -126,6 +114,8 @@ export class BybitConnector {
 
   private async setLeverageDirect(leverage: number): Promise<void> {
     const bybitSymbol = 'BTCUSDT';
+    const timestamp = Date.now().toString();
+    const recvWindow = '5000';
     const body = JSON.stringify({
       category: 'linear',
       symbol: bybitSymbol,
@@ -133,37 +123,26 @@ export class BybitConnector {
       sellLeverage: String(leverage),
     });
 
-    const timestamp = Date.now().toString();
-    const recvWindow = '5000';
-    const signText = timestamp + this.exchange.apiKey + recvWindow + body;
-    const secret = this.exchange.secret ?? '';
-    const sign = (this.exchange as any).hmac(
-      (this.exchange as any).encode(signText),
-      (this.exchange as any).encode(secret),
-      sha256,
-      'hex',
-    );
+    const apiKey = this.exchange.apiKey ?? '';
+    const apiSecret = this.exchange.secret ?? '';
+    const signStr = timestamp + apiKey + recvWindow + body;
+    const sign = crypto.createHmac('sha256', apiSecret).update(signStr).digest('hex').toLowerCase();
 
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-      'X-BAPI-API-KEY': this.exchange.apiKey ?? '',
-      'X-BAPI-TIMESTAMP': timestamp,
-      'X-BAPI-SIGN': (sign as string).toLowerCase(),
-      'X-BAPI-RECV-WINDOW': recvWindow,
-    };
+    const baseUrl = this.config.bybit.demo ? 'https://api-demo.bybit.com' : 'https://api.bybit.com';
 
-    const baseUrl = this.config.bybit.demo
-      ? 'https://api-demo.bybit.com'
-      : 'https://api.bybit.com';
-
-    const response = await (this.exchange as any).fetch(
-      `${baseUrl}/v5/position/set-leverage`,
-      'POST',
-      headers,
+    const response = await fetch(`${baseUrl}/v5/position/set-leverage`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-BAPI-API-KEY': apiKey,
+        'X-BAPI-TIMESTAMP': timestamp,
+        'X-BAPI-SIGN': sign,
+        'X-BAPI-RECV-WINDOW': recvWindow,
+      },
       body,
-    );
+    });
 
-    const json = typeof response === 'object' ? response : JSON.parse(response);
+    const json = (await response.json()) as { retCode: number; retMsg?: string };
     if (json.retCode !== 0 && json.retCode !== 110043) {
       throw new Error(`API error [${json.retCode}]: ${json.retMsg || JSON.stringify(json)}`);
     }
@@ -171,13 +150,6 @@ export class BybitConnector {
 
   async fetchBalance(): Promise<Balances> {
     const bal = await withRetry(() => this.exchange.fetchBalance());
-    const account = (bal.info as any)?.result?.list?.[0];
-    logger.info('Balance fetched', {
-      totalEquity: account?.totalEquity ? Number(account.totalEquity) : null,
-      walletBalance: account?.totalWalletBalance ? Number(account.totalWalletBalance) : null,
-      marginBalance: account?.totalMarginBalance ? Number(account.totalMarginBalance) : null,
-      availableBalance: account?.totalAvailableBalance ? Number(account.totalAvailableBalance) : null,
-    });
     return bal;
   }
 
@@ -200,8 +172,6 @@ export class BybitConnector {
 
       const balance = await withRetry(() => this.exchange.fetchBalance());
       const account = (balance.info as any)?.result?.list?.[0];
-      const totalEq = account?.totalEquity ? Number(account.totalEquity) : null;
-      const availBal = account?.totalAvailableBalance ? Number(account.totalAvailableBalance) : null;
       const equity =
         account?.totalMarginBalance != null
           ? account.totalMarginBalance
@@ -255,6 +225,10 @@ export class BybitConnector {
     return withRetry(() => this.exchange.fetchOpenOrders(symbol));
   }
 
+  async fetchOrder(id: string, symbol?: string): Promise<Order> {
+    return withRetry(() => this.exchange.fetchOrder(id, symbol));
+  }
+
   async fetchTrades(symbol: string, limit?: number): Promise<Trade[]> {
     return withRetry(() => this.exchange.fetchTrades(symbol, limit));
   }
@@ -264,5 +238,68 @@ export class BybitConnector {
       this.exchange.fetchOHLCV(symbol, timeframe, undefined, limit),
     );
     return raw.map((c) => c.map((v) => Number(v ?? 0)) as unknown as number[]);
+  }
+
+  async setTradingStop(
+    symbol: string,
+    stopLossPrice: number,
+    takeProfitPrice: number,
+    _side: 'BUY' | 'SELL',
+  ): Promise<{ ok: boolean; message: string }> {
+    const bybitSymbol = 'BTCUSDT';
+    const timestamp = Date.now().toString();
+    const recvWindow = '5000';
+    const positionIdx = 0;
+
+    const body = JSON.stringify({
+      category: 'linear',
+      symbol: bybitSymbol,
+      stopLoss: String(stopLossPrice),
+      takeProfit: String(takeProfitPrice),
+      tpTriggerBy: 'LastPrice',
+      slTriggerBy: 'LastPrice',
+      tpslMode: 'Full',
+      tpOrderType: 'Market',
+      slOrderType: 'Market',
+      positionIdx,
+    });
+
+    const apiKey = this.exchange.apiKey ?? '';
+    const apiSecret = this.exchange.secret ?? '';
+    const signStr = timestamp + apiKey + recvWindow + body;
+    const sign = crypto.createHmac('sha256', apiSecret).update(signStr).digest('hex').toLowerCase();
+
+    const baseUrl = this.config.bybit.demo ? 'https://api-demo.bybit.com' : 'https://api.bybit.com';
+
+    try {
+      const response = await fetch(`${baseUrl}/v5/position/trading-stop`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-BAPI-API-KEY': apiKey,
+          'X-BAPI-TIMESTAMP': timestamp,
+          'X-BAPI-SIGN': sign,
+          'X-BAPI-RECV-WINDOW': recvWindow,
+        },
+        body,
+      });
+
+      const json = (await response.json()) as { retCode: number; retMsg?: string };
+      if (json.retCode !== 0) {
+        throw new Error(
+          `Trading stop API error [${json.retCode}]: ${json.retMsg || JSON.stringify(json)}`,
+        );
+      }
+
+      logger.info('SL/TP set via trading-stop API', { symbol, stopLossPrice, takeProfitPrice });
+      return {
+        ok: true,
+        message: `SL ${stopLossPrice} / TP ${takeProfitPrice} set on ${bybitSymbol}`,
+      };
+    } catch (err) {
+      const msg = (err as Error).message;
+      logger.error('setTradingStop failed', { error: msg });
+      return { ok: false, message: msg };
+    }
   }
 }

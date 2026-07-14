@@ -2,6 +2,10 @@ import { StrategyEngine } from '../strategy/engine';
 import { type RawCandle, type SanitizedData } from '../data/types';
 import { type TradingConfig } from '../config/trading';
 import { logger } from '../utils';
+import { computeStopLossPrice, computeTakeProfitPrice } from '../risk';
+
+const BACKTEST_FEE_RATE = 0.00055;
+const BACKTEST_WARMUP = 30;
 import {
   type BacktestConfig,
   type BacktestTrade,
@@ -37,10 +41,11 @@ export class BacktestEngine {
   }
 
   private async runSingle(candles: RawCandle[], suite: StrategySuite): Promise<BacktestResult> {
-    const btTradingConfig: TradingConfig = (this.config as any).tradingConfig ?? {
+    const btTradingConfig: TradingConfig = this.config.tradingConfig ?? {
       strategyWeights: [],
       consensusThreshold: 0.6,
       manipulationSafetyThreshold: 30,
+      demo: true,
       multiTimeframe: {
         enabled: false,
         lowerTimeframe: '15m',
@@ -65,7 +70,6 @@ export class BacktestEngine {
 
     let balance = this.config.initialCapital;
     const trades: BacktestTrade[] = [];
-    const equityPoints: { timestamp: number; equity: number }[] = [];
     let openTrade: {
       side: 'BUY' | 'SELL';
       entryPrice: number;
@@ -75,25 +79,23 @@ export class BacktestEngine {
       takeProfit: number;
     } | null = null;
 
-    const warmup = 30;
+    const warmup = BACKTEST_WARMUP;
 
     for (let i = warmup; i < candles.length; i++) {
       const currentCandle = candles[i];
       const data = this.buildSanitizedData(candles, i);
 
-      equityPoints.push({
-        timestamp: currentCandle.timestamp,
-        equity: +balance.toFixed(2),
-      });
-
       if (openTrade) {
         const exit = this.checkExit(openTrade, currentCandle);
         if (exit) {
+          const entryCost = openTrade.positionSize * openTrade.entryPrice;
+          const exitCost = openTrade.positionSize * exit.price;
           const rawPnl =
             (exit.price - openTrade.entryPrice) *
             openTrade.positionSize *
             (openTrade.side === 'BUY' ? 1 : -1);
-          balance += rawPnl;
+          const fees = (entryCost + exitCost) * BACKTEST_FEE_RATE;
+          balance += rawPnl - fees;
 
           trades.push({
             entryTimestamp: openTrade.entryTime,
@@ -102,10 +104,10 @@ export class BacktestEngine {
             entryPrice: openTrade.entryPrice,
             exitPrice: exit.price,
             positionSize: openTrade.positionSize,
-            pnl: rawPnl,
+            pnl: rawPnl - fees,
             pnlPercent:
               openTrade.entryPrice > 0
-                ? rawPnl / (openTrade.positionSize * openTrade.entryPrice)
+                ? (rawPnl - fees) / (openTrade.positionSize * openTrade.entryPrice)
                 : 0,
             exitReason: exit.reason,
           });
@@ -115,15 +117,27 @@ export class BacktestEngine {
         continue;
       }
 
-      const voteResult = await engine.evaluate(data);
+      let voteResult;
+      try {
+        voteResult = await engine.evaluate(data);
+      } catch (e) {
+        logger.warn('Backtest candle evaluate error', { candle: i, error: (e as Error).message });
+        continue;
+      }
       if (!voteResult.signal || voteResult.signal.type === 'HOLD') continue;
 
       const entryPrice = currentCandle.close;
-      const stopLoss = this.computeStopLoss(voteResult.signal.type, entryPrice);
-      const takeProfit = this.computeTakeProfit(voteResult.signal.type, entryPrice, stopLoss);
+      const stopLoss = computeStopLossPrice(
+        voteResult.signal.type,
+        entryPrice,
+        this.config.riskConfig.defaultStopLossPercent,
+      );
+      const takeProfit = computeTakeProfitPrice(voteResult.signal.type, entryPrice, stopLoss);
       const riskAmount = balance * this.config.riskConfig.maxRiskPerTrade;
       const priceDistance = Math.abs(entryPrice - stopLoss);
-      const positionSize = priceDistance > 0 ? riskAmount / priceDistance : 0;
+      const rawSize = priceDistance > 0 ? riskAmount / priceDistance : 0;
+      const maxSizeByBalance = balance / entryPrice;
+      const positionSize = Math.min(rawSize, maxSizeByBalance);
 
       if (positionSize <= 0) continue;
 
@@ -139,11 +153,14 @@ export class BacktestEngine {
 
     if (openTrade) {
       const last = candles[candles.length - 1];
+      const entryCost = openTrade.positionSize * openTrade.entryPrice;
+      const exitCost = openTrade.positionSize * last.close;
       const rawPnl =
         (last.close - openTrade.entryPrice) *
         openTrade.positionSize *
         (openTrade.side === 'BUY' ? 1 : -1);
-      balance += rawPnl;
+      const fees = (entryCost + exitCost) * BACKTEST_FEE_RATE;
+      balance += rawPnl - fees;
 
       trades.push({
         entryTimestamp: openTrade.entryTime,
@@ -152,9 +169,11 @@ export class BacktestEngine {
         entryPrice: openTrade.entryPrice,
         exitPrice: last.close,
         positionSize: openTrade.positionSize,
-        pnl: rawPnl,
+        pnl: rawPnl - fees,
         pnlPercent:
-          openTrade.entryPrice > 0 ? rawPnl / (openTrade.positionSize * openTrade.entryPrice) : 0,
+          openTrade.entryPrice > 0
+            ? (rawPnl - fees) / (openTrade.positionSize * openTrade.entryPrice)
+            : 0,
         exitReason: 'end',
       });
     }
@@ -199,16 +218,5 @@ export class BacktestEngine {
       if (candle.low <= trade.takeProfit) return { price: trade.takeProfit, reason: 'take_profit' };
     }
     return null;
-  }
-
-  private computeStopLoss(side: string, entryPrice: number): number {
-    const slPercent = this.config.riskConfig.defaultStopLossPercent;
-    return side === 'BUY' ? entryPrice * (1 - slPercent) : entryPrice * (1 + slPercent);
-  }
-
-  private computeTakeProfit(side: string, entryPrice: number, stopLoss: number): number {
-    const riskDistance = Math.abs(entryPrice - stopLoss) / entryPrice;
-    const tpDistance = riskDistance * 2;
-    return side === 'BUY' ? entryPrice * (1 + tpDistance) : entryPrice * (1 - tpDistance);
   }
 }

@@ -2,6 +2,7 @@ import { type BybitConnector } from '../exchange';
 import { type ApprovedTradeSignal } from '../risk/types';
 import { logger } from '../utils';
 import { ReasoningFeed } from '../reasoning/feed';
+import { sleep } from '../utils/helpers';
 import {
   type ExecutionConfig,
   type FillReport,
@@ -10,10 +11,6 @@ import {
   type SpreadInfo,
   defaultExecutionConfig,
 } from './types';
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
 
 function computeLimitPrice(side: string, midPrice: number, slippageTolerance: number): number {
   const offset = midPrice * (slippageTolerance / 100);
@@ -48,18 +45,10 @@ export class OrderExecutor {
     this.feed = ReasoningFeed.getInstance();
   }
 
-  getKilledReason(): string | null {
-    return this.killed ? 'kill switch activated' : null;
-  }
-
   killSwitch(): void {
     this.killed = true;
     logger.warn('Kill-switch activated, attempting to cancel all open orders');
     this.feed.push('EXECUTION', '⛔ Kill switch activated — all orders cancelled, trading halted');
-  }
-
-  isKilled(): boolean {
-    return this.killed;
   }
 
   async manualMarketOrder(
@@ -68,7 +57,11 @@ export class OrderExecutor {
     amount: number,
   ): Promise<{ success: boolean; orderId?: string; error?: string }> {
     if (this.killed) {
-      this.feed.push('EXECUTION', `⛔ Manual ${side} ${symbol} blocked — kill switch active`, symbol);
+      this.feed.push(
+        'EXECUTION',
+        `⛔ Manual ${side} ${symbol} blocked — kill switch active`,
+        symbol,
+      );
       return { success: false, error: 'kill-switch is active' };
     }
 
@@ -123,103 +116,117 @@ export class OrderExecutor {
   async execute(signal: ApprovedTradeSignal): Promise<FillReport> {
     const sym = signal.symbol;
 
-    if (this.killed) {
-      this.feed.push(
-        'EXECUTION',
-        `⛔ Order ${signal.type} ${signal.positionSize.toFixed(8)} ${sym} cancelled — kill switch active`,
-        sym,
-      );
-      return {
-        signal,
-        status: 'cancelled',
-        filledAmount: 0,
-        avgFillPrice: 0,
-        chunks: [],
-        error: 'kill-switch is active',
-      };
-    }
+    try {
+      if (this.killed) {
+        this.feed.push(
+          'EXECUTION',
+          `⛔ Order ${signal.type} ${signal.positionSize.toFixed(8)} ${sym} cancelled — kill switch active`,
+          sym,
+        );
+        return {
+          signal,
+          status: 'cancelled',
+          filledAmount: 0,
+          avgFillPrice: 0,
+          chunks: [],
+          error: 'kill-switch is active',
+        };
+      }
 
-    const spreadInfo = await this.checkSpread(sym);
-    if (!spreadInfo) {
-      this.feed.push(
-        'EXECUTION',
-        `❌ Order ${signal.type} ${sym} failed — unable to fetch order book`,
-        sym,
-      );
-      return {
-        signal,
-        status: 'failed',
-        filledAmount: 0,
-        avgFillPrice: 0,
-        chunks: [],
-        error: 'unable to fetch order book',
-      };
-    }
+      const spreadInfo = await this.checkSpread(sym);
+      if (!spreadInfo) {
+        this.feed.push(
+          'EXECUTION',
+          `❌ Order ${signal.type} ${sym} failed — unable to fetch order book`,
+          sym,
+        );
+        return {
+          signal,
+          status: 'failed',
+          filledAmount: 0,
+          avgFillPrice: 0,
+          chunks: [],
+          error: 'unable to fetch order book',
+        };
+      }
 
-    if (spreadInfo.spreadPercent > this.config.maxSpreadPercent) {
-      this.feed.push(
-        'EXECUTION',
-        `❌ Order ${signal.type} ${sym} cancelled — spread ${spreadInfo.spreadPercent.toFixed(3)}% exceeds max ${this.config.maxSpreadPercent}%`,
-        sym,
+      if (spreadInfo.spreadPercent > this.config.maxSpreadPercent) {
+        this.feed.push(
+          'EXECUTION',
+          `❌ Order ${signal.type} ${sym} cancelled — spread ${spreadInfo.spreadPercent.toFixed(3)}% exceeds max ${this.config.maxSpreadPercent}%`,
+          sym,
+        );
+        logger.warn('Spread too wide, rejecting order', {
+          symbol: sym,
+          spreadPercent: spreadInfo.spreadPercent,
+          maxAllowed: this.config.maxSpreadPercent,
+        });
+        return {
+          signal,
+          status: 'cancelled',
+          filledAmount: 0,
+          avgFillPrice: 0,
+          chunks: [],
+          error: `spread ${spreadInfo.spreadPercent.toFixed(3)}% exceeds max ${this.config.maxSpreadPercent}%`,
+        };
+      }
+
+      const limitPrice = computeLimitPrice(
+        signal.type,
+        spreadInfo.midPrice,
+        this.config.slippageTolerance,
       );
-      logger.warn('Spread too wide, rejecting order', {
-        symbol: sym,
-        spreadPercent: spreadInfo.spreadPercent,
-        maxAllowed: this.config.maxSpreadPercent,
+
+      const chunks = buildChunks(signal.positionSize, this.config.maxChunkSize);
+      if (chunks.length === 0) {
+        this.feed.push(
+          'EXECUTION',
+          `❌ Order ${signal.type} ${sym} failed — position size ${signal.positionSize} too small to execute`,
+          sym,
+        );
+        return {
+          signal,
+          status: 'failed',
+          filledAmount: 0,
+          avgFillPrice: 0,
+          chunks: [],
+          error: 'position size too small to execute',
+        };
+      }
+
+      chunks.forEach((c) => {
+        c.price = limitPrice;
       });
-      return {
-        signal,
-        status: 'cancelled',
-        filledAmount: 0,
-        avgFillPrice: 0,
-        chunks: [],
-        error: `spread ${spreadInfo.spreadPercent.toFixed(3)}% exceeds max ${this.config.maxSpreadPercent}%`,
-      };
-    }
 
-    const limitPrice = computeLimitPrice(
-      signal.type,
-      spreadInfo.midPrice,
-      this.config.slippageTolerance,
-    );
-
-    const chunks = buildChunks(signal.positionSize, this.config.maxChunkSize);
-    if (chunks.length === 0) {
       this.feed.push(
         'EXECUTION',
-        `❌ Order ${signal.type} ${sym} failed — position size ${signal.positionSize} too small to execute`,
+        `📤 Order placed: ${signal.type} ${signal.positionSize.toFixed(8)} ${sym} at $${limitPrice.toFixed(2)}, SL $${signal.stopLoss.toFixed(2)}, TP $${signal.takeProfit.toFixed(2)}`,
         sym,
       );
+
+      logger.info('Executing order', {
+        symbol: sym,
+        side: signal.type,
+        totalAmount: signal.positionSize,
+        chunks: chunks.length,
+        limitPrice,
+        spreadPercent: spreadInfo.spreadPercent,
+      });
+
+      return this.executeChunks(signal, chunks);
+    } catch (err) {
+      const msg = (err as Error).message;
+      logger.error('Execute error', { symbol: sym, side: signal.type, error: msg });
+      this.feed.push('EXECUTION', `❌ Order ${signal.type} ${sym} failed — ${msg}`, sym);
       return {
         signal,
         status: 'failed',
         filledAmount: 0,
         avgFillPrice: 0,
         chunks: [],
-        error: 'position size too small to execute',
+        error: msg,
       };
     }
-
-    chunks.forEach((c) => {
-      c.price = limitPrice;
-    });
-
-    this.feed.push(
-      'EXECUTION',
-      `📤 Order placed: ${signal.type} ${signal.positionSize.toFixed(8)} ${sym} at $${limitPrice.toFixed(2)}, SL $${signal.stopLoss.toFixed(2)}, TP $${signal.takeProfit.toFixed(2)}`,
-      sym,
-    );
-
-    logger.info('Executing order', {
-      symbol: sym,
-      side: signal.type,
-      totalAmount: signal.positionSize,
-      chunks: chunks.length,
-      limitPrice,
-      spreadPercent: spreadInfo.spreadPercent,
-    });
-
-    return this.executeChunks(signal, chunks);
   }
 
   private async executeChunks(
@@ -330,18 +337,16 @@ export class OrderExecutor {
 
       try {
         const orders = await this.connector.fetchOpenOrders(symbol);
-        const stillOpen = orders.some((o) => o.id !== undefined && o.id === orderId);
+        const stillOpen = orders.some((o) => o.id === orderId);
 
         if (!stillOpen) {
-          // Order left openOrders — check if it was filled or cancelled
           try {
-            const fetched = await (this.connector as any).exchange.fetchOrder(orderId, symbol);
-            if (fetched.status === 'closed' || fetched.filled > 0) return { filled: true };
+            const fetched = await this.connector.fetchOrder(orderId, symbol);
+            const filled = (fetched.filled ?? 0) > 0;
+            return { filled };
           } catch {
-            // fallback: assume filled if gone from open orders
-            return { filled: true };
+            return { filled: false };
           }
-          return { filled: false };
         }
       } catch {
         continue;
@@ -356,6 +361,47 @@ export class OrderExecutor {
     }
 
     return { filled: false };
+  }
+
+  async placeProtectiveOrders(
+    signal: ApprovedTradeSignal,
+    filledAmount: number,
+  ): Promise<{ slPlaced: boolean; tpPlaced: boolean; error?: string }> {
+    if (this.killed) {
+      return { slPlaced: false, tpPlaced: false, error: 'kill-switch is active' };
+    }
+    if (!signal.stopLoss || !signal.takeProfit || filledAmount <= 0) {
+      return { slPlaced: false, tpPlaced: false, error: 'invalid SL/TP or amount' };
+    }
+
+    const result = await this.connector.setTradingStop(
+      signal.symbol,
+      signal.stopLoss,
+      signal.takeProfit,
+      signal.type as 'BUY' | 'SELL',
+    );
+
+    if (result.ok) {
+      logger.info('Protective orders placed', {
+        symbol: signal.symbol,
+        stopLoss: signal.stopLoss,
+        takeProfit: signal.takeProfit,
+      });
+      this.feed.push(
+        'EXECUTION',
+        `🛡️ SL $${signal.stopLoss.toFixed(2)} / TP $${signal.takeProfit.toFixed(2)} placed on ${signal.symbol}`,
+        signal.symbol,
+      );
+      return { slPlaced: true, tpPlaced: true };
+    }
+
+    logger.error('Failed to place protective orders', { error: result.message });
+    this.feed.push(
+      'EXECUTION',
+      `❌ Failed to place SL/TP on ${signal.symbol}: ${result.message}`,
+      signal.symbol,
+    );
+    return { slPlaced: false, tpPlaced: false, error: result.message };
   }
 
   private async checkSpread(symbol: string): Promise<SpreadInfo | null> {
