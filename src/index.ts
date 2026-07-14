@@ -8,6 +8,7 @@ import { defaultTradingConfig, type TradingConfig } from './config/trading';
 import { BybitConnector } from './exchange';
 import { MarketDataModule } from './data';
 import { StrategyEngine } from './strategy/engine';
+import { type TradeResult } from './strategy/types';
 import { EmaCrossoverStrategy } from './strategy/ema-crossover';
 import { MacdCrossoverStrategy } from './strategy/macd-crossover';
 import { AdxTrendStrategy } from './strategy/adx-trend';
@@ -43,11 +44,18 @@ async function main() {
     consensusThreshold: tradingConfig.consensusThreshold,
   });
 
+  logger.info('Environment configuration', {
+    environment: config.bybit.demo ? 'DEMO' : 'MAINNET',
+    restUrl: config.bybit.env.restUrl,
+    publicWsUrl: config.bybit.env.publicWsUrl,
+    privateWsUrl: config.bybit.env.privateWsUrl,
+  });
+
   const connector = new BybitConnector(config);
   const marketData = new MarketDataModule('BTC/USDT:USDT', connector, tradingConfig);
   const riskManager = new RiskManager(connector, riskConfig);
   const executor = new OrderExecutor(connector);
-  const dashboard = new DashboardServer(connector, riskManager, executor, 3000);
+  const dashboard = new DashboardServer(connector, riskManager, executor, config.bybit.env, 3000);
 
   const strategies = [
     new EmaCrossoverStrategy(),
@@ -66,6 +74,8 @@ async function main() {
   ];
 
   const engine = new StrategyEngine('BTC/USDT:USDT', strategies, tradingConfig);
+  let lastTradeTimestamp = Date.now();
+  let lastContributingStrategies: string[] = [];
 
   ReasoningFeed.getInstance().push(
     'SYSTEM',
@@ -75,6 +85,33 @@ async function main() {
   dashboard.setMarketDataModule(marketData);
   dashboard.setStrategyEngine(engine);
   dashboard.start();
+
+  function recordClosedTrade(
+    symbol: string,
+    side: string,
+    entryPrice: number,
+    positionSize: number,
+    exitPrice: number,
+    pnl: number,
+    exitReason: string,
+  ): void {
+    const pnlPercent = entryPrice > 0 ? pnl / (entryPrice * positionSize) : 0;
+    const tradeResult: TradeResult = {
+      symbol,
+      side: side as 'BUY' | 'SELL',
+      entryPrice,
+      exitPrice,
+      positionSize,
+      pnl,
+      pnlPercent,
+      entryTime: 0,
+      exitTime: Date.now(),
+      exitReason,
+      contributingStrategies: [...lastContributingStrategies],
+    };
+    engine.recordTradeResult(tradeResult);
+    lastTradeTimestamp = Date.now();
+  }
 
   const rt = dashboard.getRealtime();
   rt.on('sl_tp_hit', (hit: any) => {
@@ -91,6 +128,16 @@ async function main() {
     riskManager.closePosition(match.symbol, rawPnl);
     dashboard.setOpenPositions(riskManager.getOpenPositions());
     dashboard.setDailyPnl(riskManager.getDailyPnl());
+
+    recordClosedTrade(
+      match.symbol,
+      match.side,
+      match.entryPrice,
+      match.positionSize,
+      hit.fillPrice,
+      rawPnl,
+      exitReason,
+    );
 
     logger.info('Position closed via WebSocket', {
       symbol: match.symbol,
@@ -109,9 +156,20 @@ async function main() {
     const match = positions.find((p) => p.symbol.includes(evt.symbol.replace('USDT', '')));
     if (!match) return;
 
+    const currentPrice = dashboard.getRealtime().getLatestTicker('BTCUSDT')?.lastPrice ?? 0;
     riskManager.closePosition(match.symbol, 0);
     dashboard.setOpenPositions(riskManager.getOpenPositions());
     dashboard.setDailyPnl(riskManager.getDailyPnl());
+
+    recordClosedTrade(
+      match.symbol,
+      match.side,
+      match.entryPrice,
+      match.positionSize,
+      currentPrice,
+      0,
+      'manual_close',
+    );
 
     logger.warn('Position closed via WebSocket (likely manual)', {
       symbol: match.symbol,
@@ -129,9 +187,20 @@ async function main() {
       .find((p) => p.symbol.includes((evt.symbol || '').replace('USDT', '')));
     if (!match) return;
 
+    const currentPrice = dashboard.getRealtime().getLatestTicker('BTCUSDT')?.lastPrice ?? 0;
     riskManager.closePosition(match.symbol, 0);
     dashboard.setOpenPositions(riskManager.getOpenPositions());
     dashboard.setDailyPnl(riskManager.getDailyPnl());
+
+    recordClosedTrade(
+      match.symbol,
+      match.side,
+      match.entryPrice,
+      match.positionSize,
+      currentPrice,
+      0,
+      'liquidation',
+    );
 
     logger.error('LIQUIDATION DETECTED', {
       symbol: match.symbol,
@@ -206,14 +275,19 @@ async function main() {
 
       const voteResult = await engine.evaluate(sanitizedData);
       dashboard.pushAuditRecord(voteResult.auditRecord);
+      dashboard.setStrategyPerformances(engine.getStrategyPerformances());
+      dashboard.setTradeResults(engine.getTradeResults());
 
       if (voteResult.signal) {
+        lastContributingStrategies = (voteResult.signal.metadata.contributing as string[]) || [];
         dashboard.pushSignal(voteResult.signal);
 
         const entryPrice = sanitizedData.candles[sanitizedData.candles.length - 1]?.close ?? 0;
         const riskResult = await riskManager.evaluate(voteResult.signal, entryPrice);
 
         if (riskResult.approved && riskResult.approvedSignal) {
+          lastTradeTimestamp = Date.now();
+
           logger.info('Trade signal fully approved — executing order', {
             symbol: 'BTC/USDT:USDT',
             type: riskResult.approvedSignal.type,
@@ -267,13 +341,37 @@ async function main() {
       } else {
         logger.info('No consensus signal this cycle');
       }
+
+      if (
+        tradingConfig.demo &&
+        tradingConfig.demoTrainingTradeTimeoutMs > 0 &&
+        Date.now() - lastTradeTimestamp > tradingConfig.demoTrainingTradeTimeoutMs
+      ) {
+        lastTradeTimestamp = Date.now();
+        const trainingSize = tradingConfig.demoTrainingTradeSize;
+        const trainingSide = Math.random() > 0.5 ? 'BUY' : 'SELL';
+        logger.info('Placing demo training trade', {
+          side: trainingSide,
+          size: trainingSize,
+        });
+        ReasoningFeed.getInstance().push(
+          'EXECUTION',
+          `🎓 DEMO TRAINING: Placing ${trainingSide} ${trainingSize} BTC (no signal for ${(tradingConfig.demoTrainingTradeTimeoutMs / 60000).toFixed(0)} min)`,
+          'BTC/USDT:USDT',
+        );
+        try {
+          await executor.manualMarketOrder('BTC/USDT:USDT', trainingSide, trainingSize);
+        } catch {
+          logger.warn('Demo training trade failed (non-critical)');
+        }
+      }
     } catch (err) {
       const msg = (err as Error).message;
       logger.error('Poll cycle error', { error: msg });
       ReasoningFeed.getInstance().push('SYSTEM', `⚠️ Cycle error: ${msg}`, 'BTC/USDT:USDT');
     } finally {
       polling = false;
-      if (!stopped) pollTimer = setTimeout(pollCycle, 15_000);
+      if (!stopped) pollTimer = setTimeout(pollCycle, 5_000);
     }
   }
 

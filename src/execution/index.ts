@@ -78,6 +78,7 @@ export class OrderExecutor {
         undefined,
         { createMarketBuyOrderRequiresPrice: false },
       );
+      logger.info('Raw Bybit response:', { order });
       this.feed.push(
         'EXECUTION',
         `⚡ Manual trade opened: ${side} ${amount} ${symbol} (market) — order ${order.id ?? 'n/a'}`,

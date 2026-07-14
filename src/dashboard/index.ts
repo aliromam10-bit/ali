@@ -15,6 +15,8 @@ import { toRawCandle } from '../data';
 import { logger } from '../utils';
 import { ReasoningFeed } from '../reasoning/feed';
 import { BybitRealtime } from '../data/realtime';
+import { type BybitEnvConfig } from '../config/env';
+import { type StrategyPerformance, type TradeResult } from '../strategy/types';
 import {
   ema,
   rsi,
@@ -102,12 +104,12 @@ interface WsPayload {
 
 export class DashboardServer {
   private readonly app: express.Express;
-  private readonly server: http.Server;
-  private readonly wss: WebSocketServer;
+  private server!: http.Server;
+  private wss!: WebSocketServer;
   private readonly connector: BybitConnector;
   private readonly riskManager: RiskManager;
   private readonly executor: OrderExecutor;
-  private readonly port: number;
+  private port: number;
   private realtime: BybitRealtime;
   private marketDataModule: MarketDataModule | null = null;
   private strategyEngine: StrategyEngine | null = null;
@@ -171,11 +173,14 @@ export class DashboardServer {
   private lastCpuTime: number = 0;
   private lastCpuMeasuredAt: number = Date.now();
   private killSwitchActive = false;
+  private strategyPerformances: StrategyPerformance[] = [];
+  private tradeResults: TradeResult[] = [];
 
   constructor(
     connector: BybitConnector,
     riskManager: RiskManager,
     executor: OrderExecutor,
+    envConfig: BybitEnvConfig,
     port = 3000,
   ) {
     this.connector = connector;
@@ -186,6 +191,7 @@ export class DashboardServer {
     this.realtime = new BybitRealtime(
       process.env.BYBIT_API_KEY ?? '',
       process.env.BYBIT_API_SECRET ?? '',
+      envConfig,
     );
 
     this.app = express();
@@ -209,6 +215,10 @@ export class DashboardServer {
     this.app.get('/api/candles', (req, res) => this.handleCandles(req, res));
     this.app.get('/api/history', (req, res) => this.handleHistory(req, res));
 
+    this.createServer();
+  }
+
+  private createServer(): void {
     this.server = http.createServer(this.app);
     this.wss = new WebSocketServer({ server: this.server });
     this.wss.on('connection', (ws) => this.handleWsConnection(ws));
@@ -243,18 +253,77 @@ export class DashboardServer {
     return this.realtime;
   }
 
+  setStrategyPerformances(perf: StrategyPerformance[]): void {
+    this.strategyPerformances = perf;
+  }
+
+  setTradeResults(results: TradeResult[]): void {
+    this.tradeResults = results;
+  }
+
   setDailyPnl(pnl: number): void {
     this.dailyPnl = pnl;
     this.dailyPnlHistory.push({ time: Date.now(), value: pnl });
     if (this.dailyPnlHistory.length > 500) this.dailyPnlHistory = this.dailyPnlHistory.slice(-500);
   }
 
-  start(): void {
-    this.server.listen(this.port, () => logger.info('Dashboard started', { port: this.port }));
+  start(maxPort = this.port + 100): Promise<number> {
+    return new Promise<number>((resolve) => {
+      const attempt = (candidate: number): void => {
+        const onError = (err: NodeJS.ErrnoException): void => {
+          this.closeServer();
+          if (err.code === 'EADDRINUSE') {
+            logger.error('Dashboard port already in use', { port: candidate });
+            if (candidate < maxPort) {
+              logger.warn('Trying next available port', { from: candidate, to: candidate + 1 });
+              this.port = candidate + 1;
+              this.createServer();
+              attempt(this.port);
+            } else {
+              logger.error(
+                `Could not start dashboard: port ${candidate} (and all ports up to ${maxPort}) ` +
+                  'are in use. Another instance of the dashboard may already be running. ' +
+                  'Stop the existing instance or free a port and retry.',
+                { port: candidate },
+              );
+              resolve(-1);
+            }
+            return;
+          }
+          logger.error('Dashboard failed to start', { error: err.message, code: err.code });
+          resolve(-1);
+        };
 
-    this.setupRealtime();
-    this.intervalHandle = setInterval(() => this.broadcast(), POLL_INTERVAL);
+        this.server.once('error', onError);
+        this.server.listen(candidate, () => {
+          this.server.removeListener('error', onError);
+          this.port = candidate;
+          logger.info('Dashboard started', { port: this.port });
+          this.setupRealtime();
+          this.intervalHandle = setInterval(() => this.broadcast(), POLL_INTERVAL);
+          this.startBalanceRefresh();
+          resolve(this.port);
+        });
+      };
 
+      attempt(this.port);
+    });
+  }
+
+  private closeServer(): void {
+    try {
+      this.wss?.close();
+    } catch {
+      /* ignore */
+    }
+    try {
+      this.server?.close();
+    } catch {
+      /* ignore */
+    }
+  }
+
+  private startBalanceRefresh(): void {
     this.balanceRefreshHandle = setInterval(async () => {
       if (this.balanceFetching) return;
       this.balanceFetching = true;
@@ -293,7 +362,7 @@ export class DashboardServer {
     this.realtime.on('ticker', (t: any) => {
       this.ticker = t;
       const now = Date.now();
-      if (now - this.lastAIRun > 5000) {
+      if (now - this.lastAIRun > 60_000) {
         this.lastAIRun = now;
         this.computeAI();
       }
@@ -645,6 +714,17 @@ export class DashboardServer {
         })(),
         audit: this.latestAuditRecord,
         manipulation: this.latestManipulationReport,
+        strategyPerformances: this.strategyPerformances,
+        tradeResults: this.tradeResults,
+        strategyVotes: this.latestAuditRecord
+          ? {
+              buy: this.latestAuditRecord.buyScore,
+              sell: this.latestAuditRecord.sellScore,
+              totalWeight: this.latestAuditRecord.totalWeight,
+              consensusReached: this.latestAuditRecord.consensusReached,
+              regime: this.latestAuditRecord.regime,
+            }
+          : null,
         timestamp: Date.now(),
       },
     };
@@ -670,11 +750,22 @@ export class DashboardServer {
   }
 
   private async handleTrade(req: express.Request, res: express.Response): Promise<void> {
+    logger.info('BUY/SELL endpoint hit', {
+      method: req.method,
+      path: req.path,
+      body: req.body,
+    });
     const { side, amount, type } = req.body as { side?: string; amount?: number; type?: string };
     const tradeSide = side === 'SELL' ? 'SELL' : 'BUY';
     const tradeType = type || 'market';
     const tradeAmount = Number(amount);
     const symbol = 'BTC/USDT:USDT';
+    logger.info('Order request:', {
+      side: tradeSide,
+      amount: tradeAmount,
+      symbol,
+      type: tradeType,
+    });
 
     if (!tradeAmount || tradeAmount <= 0) {
       res.status(400).json({ success: false, message: 'Invalid amount' });

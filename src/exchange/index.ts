@@ -128,9 +128,7 @@ export class BybitConnector {
     const signStr = timestamp + apiKey + recvWindow + body;
     const sign = crypto.createHmac('sha256', apiSecret).update(signStr).digest('hex').toLowerCase();
 
-    const baseUrl = this.config.bybit.demo ? 'https://api-demo.bybit.com' : 'https://api.bybit.com';
-
-    const response = await fetch(`${baseUrl}/v5/position/set-leverage`, {
+    const response = await fetch(`${this.config.bybit.env.restUrl}/v5/position/set-leverage`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -269,10 +267,8 @@ export class BybitConnector {
     const signStr = timestamp + apiKey + recvWindow + body;
     const sign = crypto.createHmac('sha256', apiSecret).update(signStr).digest('hex').toLowerCase();
 
-    const baseUrl = this.config.bybit.demo ? 'https://api-demo.bybit.com' : 'https://api.bybit.com';
-
     try {
-      const response = await fetch(`${baseUrl}/v5/position/trading-stop`, {
+      const response = await fetch(`${this.config.bybit.env.restUrl}/v5/position/trading-stop`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

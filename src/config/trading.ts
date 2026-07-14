@@ -24,6 +24,9 @@ export interface TradingConfig {
   consensusThreshold: number;
   manipulationSafetyThreshold: number;
   demo: boolean;
+  demoTrainingTradeTimeoutMs: number;
+  demoTrainingTradeSize: number;
+  adaptiveWeightsEnabled: boolean;
   multiTimeframe: {
     enabled: boolean;
     lowerTimeframe: string;
@@ -64,6 +67,9 @@ export const defaultTradingConfig: TradingConfig = {
   consensusThreshold: 0.6,
   manipulationSafetyThreshold: 200,
   demo: true,
+  demoTrainingTradeTimeoutMs: 1_800_000,
+  demoTrainingTradeSize: 0.001,
+  adaptiveWeightsEnabled: true,
   multiTimeframe: {
     enabled: true,
     lowerTimeframe: '15m',

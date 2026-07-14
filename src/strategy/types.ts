@@ -43,3 +43,28 @@ export type VoteResult = {
   agreement: boolean;
   auditRecord: StrategyAuditRecord;
 };
+
+export interface TradeResult {
+  symbol: string;
+  side: 'BUY' | 'SELL';
+  entryPrice: number;
+  exitPrice: number;
+  positionSize: number;
+  pnl: number;
+  pnlPercent: number;
+  entryTime: number;
+  exitTime: number;
+  exitReason: string;
+  contributingStrategies: string[];
+}
+
+export interface StrategyPerformance {
+  strategy: string;
+  trades: number;
+  wins: number;
+  losses: number;
+  totalPnl: number;
+  winRate: number;
+  avgPnl: number;
+  weight: number;
+}

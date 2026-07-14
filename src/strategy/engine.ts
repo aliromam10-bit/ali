@@ -4,6 +4,8 @@ import {
   type VoteResult,
   type WeightedVote,
   type StrategyAuditRecord,
+  type TradeResult,
+  type StrategyPerformance,
 } from './types';
 import { type SanitizedData } from '../data/types';
 import { type TradingConfig } from '../config/trading';
@@ -18,6 +20,8 @@ export class StrategyEngine {
   private readonly weightMap: Map<string, number>;
   readonly brain: Brain;
   private lastRegime: RegimeResult | null = null;
+  private tradeResults: TradeResult[] = [];
+  private strategyPerformances = new Map<string, StrategyPerformance>();
 
   constructor(symbol: string, strategies: IStrategy[], config: TradingConfig) {
     this.symbol = symbol;
@@ -25,6 +29,22 @@ export class StrategyEngine {
     this.config = config;
     this.weightMap = new Map(config.strategyWeights.map((w) => [w.name, w.weight]));
     this.brain = new Brain();
+    this.initPerformances();
+  }
+
+  private initPerformances(): void {
+    for (const w of this.config.strategyWeights) {
+      this.strategyPerformances.set(w.name, {
+        strategy: w.name,
+        trades: 0,
+        wins: 0,
+        losses: 0,
+        totalPnl: 0,
+        winRate: 0,
+        avgPnl: 0,
+        weight: w.weight,
+      });
+    }
   }
 
   async evaluate(data: SanitizedData): Promise<VoteResult> {
@@ -224,5 +244,47 @@ export class StrategyEngine {
         })),
       },
     };
+  }
+
+  recordTradeResult(result: TradeResult): void {
+    this.tradeResults.push(result);
+    if (this.tradeResults.length > 200) this.tradeResults = this.tradeResults.slice(-200);
+
+    const isProfitable = result.pnl > 0;
+    for (const s of result.contributingStrategies) {
+      const perf = this.strategyPerformances.get(s);
+      if (!perf) continue;
+
+      perf.trades++;
+      if (isProfitable) perf.wins++;
+      else perf.losses++;
+      perf.totalPnl += result.pnl;
+      perf.winRate = perf.trades > 0 ? perf.wins / perf.trades : 0;
+      perf.avgPnl = perf.trades > 0 ? perf.totalPnl / perf.trades : 0;
+
+      if (this.config.adaptiveWeightsEnabled && perf.trades >= 3) {
+        const newWeight = Math.max(0.1, Math.min(2.0, perf.winRate * 2));
+        perf.weight = +newWeight.toFixed(2);
+        this.weightMap.set(s, perf.weight);
+      }
+    }
+
+    ReasoningFeed.getInstance().push(
+      'EXECUTION',
+      `📊 Trade closed: ${result.side} ${result.positionSize} ${result.symbol} — PnL: ${result.pnl >= 0 ? '+' : ''}${result.pnl.toFixed(2)} USDT (${(result.pnlPercent * 100).toFixed(2)}%), reason: ${result.exitReason}`,
+      result.symbol,
+    );
+  }
+
+  getTradeResults(): TradeResult[] {
+    return [...this.tradeResults];
+  }
+
+  getStrategyPerformances(): StrategyPerformance[] {
+    return [...this.strategyPerformances.values()].sort((a, b) => b.weight - a.weight);
+  }
+
+  getLatestVoteResult(): VoteResult | null {
+    return null;
   }
 }

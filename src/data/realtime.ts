@@ -2,6 +2,7 @@ import WebSocket from 'ws';
 import { logger } from '../utils';
 import { ReasoningFeed } from '../reasoning/feed';
 import crypto from 'crypto';
+import { type BybitEnvConfig } from '../config/env';
 import { type OrderBookLevel } from './types';
 
 export interface RealtimeTicker {
@@ -78,9 +79,6 @@ export interface ProtectiveOrderHit {
 
 type DataHandler = (data: any) => void;
 
-const PUBLIC_URL = 'wss://stream.bybit.com/v5/public/linear';
-const PRIVATE_URL = 'wss://stream.bybit.com/v5/private';
-const FALLBACK_URL = 'wss://stream.bybit.com/contract/usdt/public/v3';
 const PING_INTERVAL = 20_000;
 const MAX_RECONNECT_DELAY = 30_000;
 const PRIVATE_TOPICS = new Set(['position', 'wallet', 'execution', 'order']);
@@ -105,9 +103,12 @@ export class BybitRealtime {
   private authenticated = false;
   private useFallback = false;
 
-  constructor(apiKey: string, apiSecret: string) {
+  private envConfig: BybitEnvConfig;
+
+  constructor(apiKey: string, apiSecret: string, envConfig: BybitEnvConfig) {
     this.apiKey = apiKey;
     this.apiSecret = apiSecret;
+    this.envConfig = envConfig;
   }
 
   on(event: string, handler: DataHandler): void {
@@ -229,7 +230,7 @@ export class BybitRealtime {
     )
       return;
 
-    const url = this.useFallback ? FALLBACK_URL : PUBLIC_URL;
+    const url = this.useFallback ? this.envConfig.wsFallbackUrl : this.envConfig.publicWsUrl;
 
     this.ws = this.setupWebSocket(
       url,
@@ -310,7 +311,7 @@ export class BybitRealtime {
     )
       return;
 
-    this.privateWs = this.setupWebSocket(PRIVATE_URL, {
+    this.privateWs = this.setupWebSocket(this.envConfig.privateWsUrl, {
       onOpen: () => {
         this.authenticatePrivate();
       },

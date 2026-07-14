@@ -46,6 +46,9 @@ export class BacktestEngine {
       consensusThreshold: 0.6,
       manipulationSafetyThreshold: 30,
       demo: true,
+      demoTrainingTradeTimeoutMs: 0,
+      demoTrainingTradeSize: 0,
+      adaptiveWeightsEnabled: false,
       multiTimeframe: {
         enabled: false,
         lowerTimeframe: '15m',
