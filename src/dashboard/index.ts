@@ -319,7 +319,8 @@ export class DashboardServer {
         };
 
         this.server.once('error', onError);
-        this.server.listen(candidate, () => {
+        // Bind to 0.0.0.0 so Railway's proxy can reach the container on $PORT.
+        this.server.listen(candidate, '0.0.0.0', () => {
           this.server.removeListener('error', onError);
           this.port = candidate;
           logger.info('Dashboard started', { port: this.port });
