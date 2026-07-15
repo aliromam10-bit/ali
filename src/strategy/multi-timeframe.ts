@@ -10,6 +10,13 @@ export class MultiTimeframeConfirmationStrategy implements IStrategy {
   readonly name = 'multi_timeframe';
   private readonly connector: BybitConnector;
   private readonly config: TradingConfig;
+  private cache: {
+    at: number;
+    lower: number[][];
+    middle: number[][];
+    higher: number[][];
+  } | null = null;
+  private static readonly CACHE_TTL_MS = 30_000;
 
   constructor(connector: BybitConnector, config: TradingConfig) {
     this.connector = connector;
@@ -25,11 +32,30 @@ export class MultiTimeframeConfirmationStrategy implements IStrategy {
     let higherData = data;
 
     try {
-      const [lowerCandles, middleCandles, higherCandles] = await Promise.all([
-        this.connector.fetchOHLCV(symbol, tfConfig.lowerTimeframe, 100),
-        this.connector.fetchOHLCV(symbol, tfConfig.middleTimeframe, 100),
-        this.connector.fetchOHLCV(symbol, tfConfig.higherTimeframe, 100),
-      ]);
+      let lowerCandles: number[][];
+      let middleCandles: number[][];
+      let higherCandles: number[][];
+
+      const fresh =
+        this.cache && Date.now() - this.cache.at < MultiTimeframeConfirmationStrategy.CACHE_TTL_MS;
+
+      if (fresh && this.cache) {
+        lowerCandles = this.cache.lower;
+        middleCandles = this.cache.middle;
+        higherCandles = this.cache.higher;
+      } else {
+        [lowerCandles, middleCandles, higherCandles] = await Promise.all([
+          this.connector.fetchOHLCV(symbol, tfConfig.lowerTimeframe, 100),
+          this.connector.fetchOHLCV(symbol, tfConfig.middleTimeframe, 100),
+          this.connector.fetchOHLCV(symbol, tfConfig.higherTimeframe, 100),
+        ]);
+        this.cache = {
+          at: Date.now(),
+          lower: lowerCandles,
+          middle: middleCandles,
+          higher: higherCandles,
+        };
+      }
 
       const toRaw = (ccxtCandles: number[][]) => ccxtCandles.map(toRawCandle);
 
@@ -40,6 +66,17 @@ export class MultiTimeframeConfirmationStrategy implements IStrategy {
       logger.warn('Multi-timeframe data fetch failed, skipping signal this cycle', { symbol });
       return null;
     }
+
+    if (
+      lowerData.candles.length === 0 ||
+      middleData.candles.length === 0 ||
+      higherData.candles.length === 0
+    ) {
+      logger.warn('Multi-timeframe missing candle data, skipping signal', { symbol });
+      return null;
+    }
+
+    const signal = (t: number) => (t === 1 ? 'BUY' : 'SELL');
 
     const lowerCloses = lowerData.candles.map((c) => c.close);
     const middleCloses = middleData.candles.map((c) => c.close);
@@ -60,11 +97,7 @@ export class MultiTimeframeConfirmationStrategy implements IStrategy {
     const sum = lowerTrend + middleTrend + higherTrend;
 
     if (sum >= 2) {
-      const signal = (t: number) => (t === 1 ? 'BUY' : 'SELL');
-      const reason =
-        lowerTrend === middleTrend && middleTrend === higherTrend
-          ? `All timeframes aligned (${tfConfig.lowerTimeframe}/${tfConfig.middleTimeframe}/${tfConfig.higherTimeframe}: ${signal(lowerTrend)}/${signal(middleTrend)}/${signal(higherTrend)})`
-          : `Timeframes mixed (${tfConfig.lowerTimeframe}:${signal(lowerTrend)}, ${tfConfig.middleTimeframe}:${signal(middleTrend)}, ${tfConfig.higherTimeframe}:${signal(higherTrend)})`;
+      const reason = `All timeframes aligned (${tfConfig.lowerTimeframe}/${tfConfig.middleTimeframe}/${tfConfig.higherTimeframe}: ${signal(lowerTrend)}/${signal(middleTrend)}/${signal(higherTrend)})`;
       return {
         type: 'BUY',
         symbol,
@@ -76,11 +109,7 @@ export class MultiTimeframeConfirmationStrategy implements IStrategy {
       };
     }
     if (sum <= -2) {
-      const signal = (t: number) => (t === 1 ? 'BUY' : 'SELL');
-      const reason =
-        lowerTrend === middleTrend && middleTrend === higherTrend
-          ? `All timeframes aligned (${tfConfig.lowerTimeframe}/${tfConfig.middleTimeframe}/${tfConfig.higherTimeframe}: ${signal(lowerTrend)}/${signal(middleTrend)}/${signal(higherTrend)})`
-          : `Timeframes mixed (${tfConfig.lowerTimeframe}:${signal(lowerTrend)}, ${tfConfig.middleTimeframe}:${signal(middleTrend)}, ${tfConfig.higherTimeframe}:${signal(higherTrend)})`;
+      const reason = `All timeframes aligned (${tfConfig.lowerTimeframe}/${tfConfig.middleTimeframe}/${tfConfig.higherTimeframe}: ${signal(lowerTrend)}/${signal(middleTrend)}/${signal(higherTrend)})`;
       return {
         type: 'SELL',
         symbol,

@@ -12,6 +12,9 @@
     "format:check": "prettier --check \"src/**/*.ts\"",
     "test": "vitest run"
   },
+  "engines": {
+    "node": ">=18"
+  },
   "dependencies": {
     "@noble/hashes": "^1.7.1",
     "ccxt": "^4.4.0",

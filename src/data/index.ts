@@ -19,16 +19,17 @@ function toRawOrderBook(ccxtOrderBook: {
   bids: [number | string | undefined, number | string | undefined][];
   asks: [number | string | undefined, number | string | undefined][];
 }): RawOrderBook {
+  const clean = (
+    levels: (typeof ccxtOrderBook.bids)[number][],
+  ): { price: number; amount: number }[] =>
+    (levels ?? [])
+      .filter(([p, a]) => p != null && a != null)
+      .map(([price, amount]) => ({ price: Number(price), amount: Number(amount) }));
+
   return {
     timestamp: ccxtOrderBook.timestamp ?? Date.now(),
-    bids: ccxtOrderBook.bids.map(([price, amount]) => ({
-      price: Number(price),
-      amount: Number(amount),
-    })),
-    asks: ccxtOrderBook.asks.map(([price, amount]) => ({
-      price: Number(price),
-      amount: Number(amount),
-    })),
+    bids: clean(ccxtOrderBook.bids),
+    asks: clean(ccxtOrderBook.asks),
   };
 }
 

@@ -31,27 +31,33 @@ export function validateConfig(config: AppConfig, riskConfig: RiskConfig): Valid
       );
     }
 
-    if (riskConfig.maxRiskPerTrade <= 0 || riskConfig.maxRiskPerTrade > 0.02) {
+    if (riskConfig.maxRiskPerTrade <= 0 || riskConfig.maxRiskPerTrade > 0.01) {
       errors.push(
-        `LIVE MODE: maxRiskPerTrade must be between 0.01% and 2% (got ${riskConfig.maxRiskPerTrade * 100}%)`,
+        `LIVE MODE: maxRiskPerTrade must be > 0% and at most 1% (got ${riskConfig.maxRiskPerTrade * 100}%)`,
       );
     }
 
-    if (riskConfig.maxDailyLoss <= 0 || riskConfig.maxDailyLoss > 0.1) {
+    if (riskConfig.maxDailyLoss <= 0 || riskConfig.maxDailyLoss > 0.05) {
       errors.push(
-        `LIVE MODE: maxDailyLoss must be between 0.1% and 10% (got ${riskConfig.maxDailyLoss * 100}%)`,
+        `LIVE MODE: maxDailyLoss must be > 0% and at most 5% (got ${riskConfig.maxDailyLoss * 100}%)`,
       );
     }
 
-    if (riskConfig.maxOpenPositions < 1) {
-      errors.push('LIVE MODE: maxOpenPositions must be at least 1');
-    }
-
-    if (riskConfig.minConfidence < 0.2) {
+    if (riskConfig.maxOpenPositions < 1 || riskConfig.maxOpenPositions > 3) {
       errors.push(
-        `LIVE MODE: minConfidence must be at least 0.2 (got ${riskConfig.minConfidence})`,
+        `LIVE MODE: maxOpenPositions must be between 1 and 3 (got ${riskConfig.maxOpenPositions})`,
       );
     }
+
+    if (riskConfig.minConfidence < 0.8) {
+      errors.push(
+        `LIVE MODE: minConfidence must be at least 80% (got ${riskConfig.minConfidence * 100}%)`,
+      );
+    }
+  }
+
+  if (config.bybit.leverage > 5) {
+    errors.push(`SAFETY: leverage must never exceed 5x (got ${config.bybit.leverage}x)`);
   }
 
   return { valid: errors.length === 0, errors };

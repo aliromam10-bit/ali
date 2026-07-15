@@ -104,6 +104,15 @@ body{
 .stat-value.red{color:var(--accent-red)}
 .stat-value.blue{color:var(--accent-blue)}
 .stat-value.yellow{color:var(--accent-yellow)}
+.cap-control{margin-top:8px;padding-top:8px;border-top:1px solid var(--border-dim)}
+.cap-row{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+.cap-slider{flex:1;accent-color:var(--accent-green);cursor:pointer}
+.cap-input{width:54px;text-align:right;font-family:var(--font-mono);font-size:12px;padding:3px 5px;background:var(--bg-panel);color:var(--text-primary);border:1px solid var(--border);border-radius:4px}
+.cap-pct{font-family:var(--font-mono);font-size:12px;color:var(--text-secondary)}
+.cap-hint{font-size:10px;color:var(--text-muted);line-height:1.4;margin-bottom:4px}
+.cap-status{font-size:10px;color:var(--text-muted);min-height:12px}
+.cap-status.ok{color:var(--accent-green)}
+.cap-status.err{color:var(--accent-red)}
 
 .grid-3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}
 .grid-4{display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:8px}
@@ -249,6 +258,10 @@ body{
         <div class="card-header">📈 Risk</div>
         <div class="card-body compact" id="riskPanel"></div>
       </div>
+      <div class="card">
+        <div class="card-header">💰 Capital Allocation <span id="capitalMode" style="font-weight:400;color:var(--accent-cyan)">Risk Management</span></div>
+        <div class="card-body compact" id="capitalPanel"></div>
+      </div>
     </div>
 
     <!-- STRATEGY VOTES + CONFIDENCE + AI REASONING ROW -->
@@ -345,6 +358,7 @@ function render(){
   renderPnl(d.balance);
   renderPositions(d.positions);
   renderRisk(d.risk);
+  renderCapital(d.capital);
   renderAI(d.ai);
   renderConfidence(d);
   renderVotes(d);
@@ -390,6 +404,68 @@ function renderBalance(b){
     <div class="stat-row"><span class="stat-label">Total Equity</span><span class="stat-value blue">$${fmt2(b.totalEquity)}</span></div>
     <div class="stat-row"><span class="stat-label">Used Margin</span><span class="stat-value">$${fmt2(b.usedMargin)}</span></div>
   `;
+}
+
+let capitalInit = false;
+function renderCapital(c){
+  if(!c) return;
+  const el = document.getElementById('capitalPanel');
+  const total = c.totalBalance;
+  const alloc = c.capitalAllocationPercent;
+  if(!capitalInit){
+    el.innerHTML = `
+      <div class="stat-row"><span class="stat-label">Total Balance</span><span class="stat-value blue" id="capTotal">$${fmt2(total)}</span></div>
+      <div class="stat-row"><span class="stat-label">Allowed Trading Capital</span><span class="stat-value green" id="capAllowed">$${fmt2(c.allocatedCapital)}</span></div>
+      <div class="cap-control">
+        <div class="cap-row">
+          <input type="range" id="capSlider" min="1" max="100" step="1" value="${alloc}" class="cap-slider">
+          <input type="number" id="capInput" min="1" max="100" step="1" value="${alloc}" class="cap-input"><span class="cap-pct">%</span>
+        </div>
+        <div class="cap-hint">Bot uses at most this % of Total Balance. Changes apply immediately and persist after restart.</div>
+        <div class="cap-status" id="capStatus"></div>
+      </div>
+    `;
+    const slider = document.getElementById('capSlider');
+    const input = document.getElementById('capInput');
+    const status = document.getElementById('capStatus');
+    let saveTimer = null;
+    const push = (v) => {
+      status.textContent = 'Saving…';
+      status.className = 'cap-status';
+      if(saveTimer) clearTimeout(saveTimer);
+      saveTimer = setTimeout(() => {
+        fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ capitalAllocationPercent: v }) })
+          .then((r) => r.json())
+          .then((j) => {
+            if (j.success) { status.textContent = '✓ Saved'; status.className = 'cap-status ok'; }
+            else { status.textContent = '✗ ' + (j.message || 'error'); status.className = 'cap-status err'; }
+          })
+          .catch(() => { status.textContent = '✗ network error'; status.className = 'cap-status err'; });
+      }, 400);
+    };
+    slider.addEventListener('input', () => { input.value = slider.value; updateCapDisplay(total, +slider.value); });
+    slider.addEventListener('change', () => push(+slider.value));
+    input.addEventListener('input', () => {
+      const v = Math.max(1, Math.min(100, Number(input.value) || 1));
+      slider.value = String(v);
+      updateCapDisplay(total, v);
+    });
+    input.addEventListener('change', () => push(+input.value));
+    capitalInit = true;
+  }
+  const slider = document.getElementById('capSlider');
+  const input = document.getElementById('capInput');
+  if (document.activeElement !== slider && document.activeElement !== input) {
+    if (Number(slider.value) !== alloc) { slider.value = String(alloc); input.value = String(alloc); }
+  }
+  updateCapDisplay(total, Number(slider.value) || alloc);
+}
+function updateCapDisplay(total, alloc){
+  const allowed = total * (alloc / 100);
+  const aEl = document.getElementById('capAllowed');
+  const tEl = document.getElementById('capTotal');
+  if (tEl) tEl.textContent = '$' + fmt2(total);
+  if (aEl) aEl.textContent = '$' + fmt2(allowed);
 }
 
 function renderPnl(b){

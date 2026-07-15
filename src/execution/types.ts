@@ -33,6 +33,7 @@ export interface FillReport {
 export interface SpreadInfo {
   spread: number;
   spreadPercent: number;
+  slippagePercent: number;
   midPrice: number;
   bid: number;
   ask: number;

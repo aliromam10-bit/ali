@@ -20,6 +20,27 @@ export function computeTakeProfitPrice(side: string, entryPrice: number, stopLos
   return side === 'BUY' ? entryPrice * (1 + tpDistance) : entryPrice * (1 - tpDistance);
 }
 
+export interface RiskStatus {
+  halted: boolean;
+  consecutiveLosses: number;
+  dailyPnl: number;
+  openPositions: number;
+  resumeDay: string | null;
+}
+
+export interface MarketContext {
+  spreadPercent?: number;
+  midPrice?: number;
+}
+
+export interface ManualOrderValidation {
+  allowed: boolean;
+  reason?: string;
+  /** When the requested amount exceeds allocated capital, the largest amount
+   *  (in base units) that still fits within the capital limit. */
+  cappedAmount?: number;
+}
+
 export class RiskManager {
   private readonly config: RiskConfig;
   private readonly connector: BybitConnector;
@@ -27,6 +48,11 @@ export class RiskManager {
   private dailyPnl = 0;
   private openPositions: TradeRecord[] = [];
   private currentDay: string = '';
+  private consecutiveLosses = 0;
+  private halted = false;
+  private resumeDay: string | null = null;
+  private balanceCache: { value: number; ts: number } | null = null;
+  private static readonly BALANCE_TTL_MS = 5_000;
 
   constructor(connector: BybitConnector, config: RiskConfig = defaultRiskConfig) {
     this.connector = connector;
@@ -37,6 +63,7 @@ export class RiskManager {
   async evaluate(
     signal: TradeSignal,
     entryPrice: number,
+    ctx?: MarketContext,
   ): Promise<RiskEvaluation & { approvedSignal?: ApprovedTradeSignal }> {
     const balance = await this.fetchUsdtBalance();
     if (balance === null) {
@@ -50,10 +77,21 @@ export class RiskManager {
 
     this.checkDayReset();
 
+    if (this.halted) {
+      const reason = `trading halted after ${this.consecutiveLosses} consecutive losses (resumes ${this.resumeDay})`;
+      this.feed.push('RISK', `❌ Risk manager REJECTED — ${reason}`, signal.symbol);
+      logRiskRejection({ reason: 'halted', signalType: signal.type, symbol: signal.symbol });
+      return { approved: false, reason };
+    }
+
+    // Capital allocation: only this fraction of the account may be traded.
+    const allocated = this.allocatedCapital(balance);
+
     const checks = [
       this.checkConfidence(signal),
       this.checkMaxOpenPositions(),
-      this.checkDailyLoss(balance),
+      this.checkDailyLoss(allocated),
+      this.checkExistingPosition(signal.symbol),
     ];
 
     for (const check of checks) {
@@ -66,39 +104,45 @@ export class RiskManager {
 
     const stopLoss = this.computeStopLoss(signal.type, entryPrice);
     const takeProfit = computeTakeProfitPrice(signal.type, entryPrice, stopLoss);
-    const positionSize = this.computePositionSize(balance, entryPrice, stopLoss);
-    const riskAmount = balance * this.config.maxRiskPerTrade;
+    const positionSize = this.computePositionSize(allocated, entryPrice, stopLoss);
+    const riskAmount = allocated * this.config.maxRiskPerTrade;
 
     if (positionSize <= 0) {
-      logger.info('RISK CHECK', {
-        symbol: signal.symbol,
-        approved: false,
-        reason: 'position size is zero or negative',
-      });
-      this.feed.push(
-        'RISK',
-        `❌ Risk manager REJECTED — position size zero or negative`,
-        signal.symbol,
-      );
-      return { approved: false, reason: 'position size is zero or negative' };
+      const reason = 'position size is zero or negative';
+      this.feed.push('RISK', `❌ Risk manager REJECTED — ${reason}`, signal.symbol);
+      logger.info('RISK CHECK', { symbol: signal.symbol, approved: false, reason });
+      return { approved: false, reason };
     }
 
     const positionValueUsd = positionSize * entryPrice;
     if (positionValueUsd < this.config.minPositionSizeUsd) {
-      logger.info('RISK CHECK', {
-        symbol: signal.symbol,
-        approved: false,
-        reason: `position value below minimum`,
-      });
-      this.feed.push(
-        'RISK',
-        `❌ Risk manager REJECTED — position value $${positionValueUsd.toFixed(4)} below minimum $${this.config.minPositionSizeUsd}`,
-        signal.symbol,
-      );
-      return {
-        approved: false,
-        reason: `position value $${positionValueUsd.toFixed(4)} below minimum $${this.config.minPositionSizeUsd}`,
-      };
+      const reason = `position value $${positionValueUsd.toFixed(4)} below minimum $${this.config.minPositionSizeUsd}`;
+      this.feed.push('RISK', `❌ Risk manager REJECTED — ${reason}`, signal.symbol);
+      logger.info('RISK CHECK', { symbol: signal.symbol, approved: false, reason });
+      return { approved: false, reason };
+    }
+
+    const rewardRisk = this.computeRewardRisk(signal.type, entryPrice, stopLoss, takeProfit);
+    if (rewardRisk < this.config.minRewardRiskRatio) {
+      const reason = `reward:risk ${rewardRisk.toFixed(2)}:1 below minimum ${this.config.minRewardRiskRatio}:1`;
+      this.feed.push('RISK', `❌ Risk manager REJECTED — ${reason}`, signal.symbol);
+      logRiskRejection({ reason: 'low_rr', signalType: signal.type, symbol: signal.symbol });
+      return { approved: false, reason };
+    }
+
+    if (ctx?.spreadPercent !== undefined && ctx.spreadPercent > this.config.maxSpreadPercent) {
+      const reason = `spread ${ctx.spreadPercent.toFixed(3)}% exceeds max ${this.config.maxSpreadPercent}%`;
+      this.feed.push('RISK', `❌ Risk manager REJECTED — ${reason}`, signal.symbol);
+      logRiskRejection({ reason: 'spread', signalType: signal.type, symbol: signal.symbol });
+      return { approved: false, reason };
+    }
+
+    const requiredMargin = positionValueUsd / this.config.leverage;
+    if (requiredMargin > allocated) {
+      const reason = `insufficient allocated capital: need $${requiredMargin.toFixed(2)} (${this.config.leverage}x) but only $${allocated.toFixed(2)} allocated (${this.config.capitalAllocationPercent}%)`;
+      this.feed.push('RISK', `❌ Risk manager REJECTED — ${reason}`, signal.symbol);
+      logRiskRejection({ reason: 'margin', signalType: signal.type, symbol: signal.symbol });
+      return { approved: false, reason };
     }
 
     const approvedSignal: ApprovedTradeSignal = {
@@ -115,27 +159,34 @@ export class RiskManager {
       positionSize,
       stopLoss,
       takeProfit,
+      rewardRisk,
+      requiredMargin,
     });
 
     this.feed.push(
       'RISK',
-      `✅ Risk manager: position size ${positionSize.toFixed(8)} ($${(positionSize * entryPrice).toFixed(2)}) based on ${(this.config.maxRiskPerTrade * 100).toFixed(0)}% risk, SL $${stopLoss.toFixed(2)}, TP $${takeProfit.toFixed(2)}`,
+      `✅ Risk manager: size ${positionSize.toFixed(8)} ($${(positionSize * entryPrice).toFixed(2)}) @ ${(this.config.maxRiskPerTrade * 100).toFixed(0)}% risk of allocated $${allocated.toFixed(2)} (${this.config.capitalAllocationPercent}%), SL $${stopLoss.toFixed(2)}, TP $${takeProfit.toFixed(2)}, RR ${rewardRisk.toFixed(2)}:1, margin $${requiredMargin.toFixed(2)}`,
       signal.symbol,
     );
-
-    logger.info('RISK CHECK', {
-      symbol: signal.symbol,
-      approved: true,
-      direction: signal.type,
-      positionSize,
-      stopLoss,
-      takeProfit,
-    });
 
     return { approved: true, approvedSignal };
   }
 
   openPosition(record: TradeRecord): void {
+    if (this.openPositions.length >= this.config.maxOpenPositions) {
+      logger.warn('Open position rejected — max open positions reached', {
+        symbol: record.symbol,
+        max: this.config.maxOpenPositions,
+      });
+      return;
+    }
+    const existing = this.openPositions.find((p) => p.symbol === record.symbol);
+    if (existing) {
+      logger.warn('Open position ignored — symbol already has a position', {
+        symbol: record.symbol,
+      });
+      return;
+    }
     this.openPositions.push(record);
     logTrade({
       event: 'open',
@@ -154,6 +205,8 @@ export class RiskManager {
 
     const [removed] = this.openPositions.splice(idx, 1);
     this.dailyPnl += realizedPnl;
+    this.updateConsecutiveLosses(realizedPnl);
+
     logTrade({
       event: 'close',
       symbol: removed.symbol,
@@ -169,12 +222,210 @@ export class RiskManager {
     return [...this.openPositions];
   }
 
+  /**
+   * Reconciles open exchange positions into the risk manager after a restart so
+   * the bot will not open a duplicate position for a symbol it already holds.
+   * Returns the number of positions that were synced. SL/TP are derived from the
+   * default stop-loss percent for internal bookkeeping only — the exchange keeps
+   * the real protective orders, which still emit `sl_tp_hit` to close this record.
+   */
+  syncOpenPositions(
+    positions: { symbol: string; side: 'BUY' | 'SELL'; entryPrice: number; positionSize: number }[],
+  ): number {
+    let synced = 0;
+    for (const pos of positions) {
+      if (!pos.symbol || !(pos.positionSize > 0) || !(pos.entryPrice > 0)) continue;
+      if (this.hasOpenPosition(pos.symbol)) continue;
+      if (this.openPositions.length >= this.config.maxOpenPositions) break;
+      const stopLoss = this.computeStopLoss(pos.side, pos.entryPrice);
+      const takeProfit = computeTakeProfitPrice(pos.side, pos.entryPrice, stopLoss);
+      this.openPositions.push({
+        symbol: pos.symbol,
+        side: pos.side,
+        entryPrice: pos.entryPrice,
+        positionSize: pos.positionSize,
+        stopLoss,
+        takeProfit,
+        timestamp: Date.now(),
+      });
+      synced++;
+      this.feed.push(
+        'RISK',
+        `🔄 Synced existing ${pos.side} position on ${pos.symbol} (${pos.positionSize}) from exchange`,
+        pos.symbol,
+      );
+      logger.info('Synced open position from exchange', {
+        symbol: pos.symbol,
+        side: pos.side,
+        size: pos.positionSize,
+        entryPrice: pos.entryPrice,
+      });
+    }
+    return synced;
+  }
+
+  /**
+   * Validates a user-initiated (one-click) manual order against the same risk
+   * limits used for automated trades, including the capital-allocation ceiling.
+   * The requested amount is reduced to fit within allocated capital when it would
+   * otherwise exceed the limit; the (possibly capped) amount is returned.
+   */
+  async validateManualOrder(
+    symbol: string,
+    side: 'BUY' | 'SELL',
+    requestedAmount: number,
+    entryPrice: number,
+  ): Promise<ManualOrderValidation> {
+    if (!requestedAmount || requestedAmount <= 0) {
+      return { allowed: false, reason: 'invalid amount' };
+    }
+    if (!entryPrice || entryPrice <= 0) {
+      return { allowed: false, reason: 'unable to determine entry price' };
+    }
+
+    const balance = await this.fetchUsdtBalance();
+    if (balance === null) {
+      return { allowed: false, reason: 'unable to fetch balance' };
+    }
+
+    this.checkDayReset();
+
+    if (this.halted) {
+      return {
+        allowed: false,
+        reason: `trading halted after ${this.consecutiveLosses} consecutive losses (resumes ${this.resumeDay})`,
+      };
+    }
+
+    const allocated = this.allocatedCapital(balance);
+
+    if (this.openPositions.length >= this.config.maxOpenPositions) {
+      return {
+        allowed: false,
+        reason: `max open positions (${this.config.maxOpenPositions}) reached`,
+      };
+    }
+    if (this.hasOpenPosition(symbol)) {
+      return {
+        allowed: false,
+        reason: `a position already exists for ${symbol} (one position per symbol)`,
+      };
+    }
+    const maxLoss = allocated * this.config.maxDailyLoss;
+    if (this.dailyPnl <= -maxLoss) {
+      return {
+        allowed: false,
+        reason: `daily loss limit of ${(this.config.maxDailyLoss * 100).toFixed(0)}% of allocated capital breached (${this.dailyPnl.toFixed(2)} USDT)`,
+      };
+    }
+
+    const leverage = this.config.leverage;
+    const requiredMargin = (requestedAmount * entryPrice) / leverage;
+
+    let amount = requestedAmount;
+    if (requiredMargin > allocated) {
+      amount = +((allocated * leverage) / entryPrice).toFixed(8);
+      logger.info('Manual order amount capped to allocated capital', {
+        symbol,
+        requestedAmount,
+        cappedAmount: amount,
+        allocated,
+        leverage,
+      });
+    }
+
+    const positionValueUsd = amount * entryPrice;
+    if (amount <= 0 || positionValueUsd < this.config.minPositionSizeUsd) {
+      return {
+        allowed: false,
+        reason: `requested amount exceeds allocated capital; capped size $${positionValueUsd.toFixed(2)} is below minimum $${this.config.minPositionSizeUsd}`,
+      };
+    }
+
+    return { allowed: true, cappedAmount: amount };
+  }
+
+  hasOpenPosition(symbol: string): boolean {
+    return this.openPositions.some((p) => p.symbol === symbol);
+  }
+
   getDailyPnl(): number {
     return this.dailyPnl;
   }
 
   getConfig(): RiskConfig {
     return { ...this.config };
+  }
+
+  /**
+   * Updates the capital allocation percentage at runtime (1–100).
+   * Applies immediately to all future trades. Returns success/failure so the
+   * caller (dashboard) can surface invalid input. Hard clamped to 1–100%.
+   */
+  setCapitalAllocationPercent(pct: number): { success: boolean; reason?: string; value?: number } {
+    const clamped = Math.round(Number(pct));
+    if (!Number.isFinite(clamped) || clamped < 1 || clamped > 100) {
+      return { success: false, reason: 'Capital allocation must be between 1% and 100%' };
+    }
+    this.config.capitalAllocationPercent = clamped;
+    this.feed.push(
+      'RISK',
+      `🛡️ Capital allocation set to ${clamped}% — future position sizing uses only ${clamped}% of account equity`,
+    );
+    return { success: true, value: clamped };
+  }
+
+  /** Allocated trading capital = total balance × allocation %. */
+  private allocatedCapital(balance: number): number {
+    return balance * (this.config.capitalAllocationPercent / 100);
+  }
+
+  getStatus(): RiskStatus {
+    return {
+      halted: this.halted,
+      consecutiveLosses: this.consecutiveLosses,
+      dailyPnl: this.dailyPnl,
+      openPositions: this.openPositions.length,
+      resumeDay: this.resumeDay,
+    };
+  }
+
+  /** Cancels orders that have been open longer than the configured stale threshold. */
+  async autoCancelStaleOrders(symbol: string): Promise<number> {
+    try {
+      return await this.connector.cancelStaleOrders(symbol, this.config.staleOrderMaxAgeMs);
+    } catch (err) {
+      logger.error('autoCancelStaleOrders failed', { error: (err as Error).message });
+      return 0;
+    }
+  }
+
+  private updateConsecutiveLosses(realizedPnl: number): void {
+    if (realizedPnl > 0) {
+      this.consecutiveLosses = 0;
+      if (this.halted && !this.config.haltUntilNextUtcDay) this.halted = false;
+      return;
+    }
+
+    this.consecutiveLosses += 1;
+    if (this.consecutiveLosses >= this.config.haltAfterConsecutiveLosses) {
+      this.halted = true;
+      if (this.config.haltUntilNextUtcDay) {
+        this.resumeDay = this.nextUtcDay();
+      }
+      this.feed.push(
+        'RISK',
+        `🛑 TRADING HALTED after ${this.consecutiveLosses} consecutive losses — ${
+          this.config.haltUntilNextUtcDay
+            ? `resumes ${this.resumeDay} (UTC)`
+            : 'manual reset required'
+        }`,
+      );
+      logger.warn('Trading halted after consecutive losses', {
+        consecutiveLosses: this.consecutiveLosses,
+        resumeDay: this.resumeDay,
+      });
+    }
   }
 
   private checkConfidence(signal: TradeSignal): RiskEvaluation {
@@ -186,7 +437,7 @@ export class RiskManager {
       });
       return {
         approved: false,
-        reason: `confidence ${signal.confidence} below minimum ${this.config.minConfidence}`,
+        reason: `confidence ${(signal.confidence * 100).toFixed(0)}% below minimum ${(this.config.minConfidence * 100).toFixed(0)}%`,
       };
     }
     return { approved: true };
@@ -203,13 +454,24 @@ export class RiskManager {
     return { approved: true };
   }
 
-  private checkDailyLoss(balance: number): RiskEvaluation {
-    const maxLoss = balance * this.config.maxDailyLoss;
+  private checkExistingPosition(symbol: string): RiskEvaluation {
+    if (this.hasOpenPosition(symbol)) {
+      logRiskRejection({ reason: 'position_exists', signalType: '', symbol });
+      return {
+        approved: false,
+        reason: `a position already exists for ${symbol} (one position per symbol)`,
+      };
+    }
+    return { approved: true };
+  }
+
+  private checkDailyLoss(capital: number): RiskEvaluation {
+    const maxLoss = capital * this.config.maxDailyLoss;
     if (this.dailyPnl <= -maxLoss) {
       logRiskRejection({ reason: 'daily_loss_limit', signalType: '', symbol: '' });
       return {
         approved: false,
-        reason: `daily loss limit of ${this.config.maxDailyLoss * 100}% breached (${this.dailyPnl} USDT)`,
+        reason: `daily loss limit of ${(this.config.maxDailyLoss * 100).toFixed(0)}% of allocated capital breached (${this.dailyPnl.toFixed(2)} USDT)`,
       };
     }
     return { approved: true };
@@ -217,6 +479,18 @@ export class RiskManager {
 
   private computeStopLoss(side: string, entryPrice: number): number {
     return computeStopLossPrice(side, entryPrice, this.config.defaultStopLossPercent);
+  }
+
+  private computeRewardRisk(
+    side: string,
+    entryPrice: number,
+    stopLoss: number,
+    takeProfit: number,
+  ): number {
+    const riskDistance = Math.abs(entryPrice - stopLoss);
+    const rewardDistance = Math.abs(takeProfit - entryPrice);
+    if (riskDistance === 0) return 0;
+    return +(rewardDistance / riskDistance).toFixed(2);
   }
 
   private computePositionSize(balance: number, entryPrice: number, stopLoss: number): number {
@@ -229,18 +503,29 @@ export class RiskManager {
   }
 
   private async fetchUsdtBalance(): Promise<number | null> {
+    const now = Date.now();
+    if (this.balanceCache && now - this.balanceCache.ts < RiskManager.BALANCE_TTL_MS) {
+      return this.balanceCache.value;
+    }
     try {
       const balance = await this.connector.fetchBalance();
       const account = (balance.info as any)?.result?.list?.[0];
+      let value: number | null;
       if (account?.totalAvailableBalance != null) {
-        return Number(account.totalAvailableBalance);
+        value = Number(account.totalAvailableBalance);
+      } else {
+        const usdt = balance.USDT;
+        if (!usdt) {
+          logger.warn('Risk: no USDT balance found');
+          value = null;
+        } else {
+          value = (usdt.free ?? 0) + (usdt.used ?? 0);
+        }
       }
-      const usdt = balance.USDT;
-      if (!usdt) {
-        logger.warn('Risk: no USDT balance found');
-        return null;
+      if (value !== null && Number.isFinite(value)) {
+        this.balanceCache = { value, ts: now };
       }
-      return (usdt.free ?? 0) + (usdt.used ?? 0);
+      return value;
     } catch (err) {
       logger.error('Risk: fetchUsdtBalance failed', { error: (err as Error).message });
       return null;
@@ -249,10 +534,23 @@ export class RiskManager {
 
   private checkDayReset(): void {
     const today = new Date().toISOString().slice(0, 10);
-    if (this.currentDay !== today) {
-      this.currentDay = today;
-      this.dailyPnl = 0;
-      logger.info('Daily P&L reset for new trading day', { date: today });
-    }
+    if (this.currentDay === today) return;
+    const firstInit = this.currentDay === '';
+    this.currentDay = today;
+    if (firstInit) return; // first call only initializes the day marker
+    this.dailyPnl = 0;
+    this.consecutiveLosses = 0;
+    this.halted = false;
+    this.resumeDay = null;
+    logger.info('Daily P&L + consecutive-loss counters reset for new trading day', { date: today });
+    this.feed.push('RISK', `✅ New UTC day ${today} — trading halt lifted, resuming`);
+  }
+
+  private nextUtcDay(): string {
+    const now = new Date();
+    const next = new Date(
+      Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1, 0, 0, 0, 0),
+    );
+    return next.toISOString().slice(0, 10);
   }
 }

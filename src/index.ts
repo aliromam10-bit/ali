@@ -1,14 +1,23 @@
-import dotenv from 'dotenv';
+import './env-loader';
 import { logger } from './utils';
 import { ReasoningFeed } from './reasoning/feed';
 import { loadConfig } from './config';
+import { loadSettings, saveSettings } from './config/settings';
 import { validateAndExitOnFailure } from './config/validator';
 import { defaultRiskConfig, type TradeRecord } from './risk/types';
 import { defaultTradingConfig, type TradingConfig } from './config/trading';
 import { BybitConnector } from './exchange';
 import { MarketDataModule } from './data';
+import { type SanitizedData } from './data/types';
+import { type ProtectiveOrderHit } from './data/realtime';
 import { StrategyEngine } from './strategy/engine';
 import { type TradeResult } from './strategy/types';
+import {
+  rsi as computeRsi,
+  atr as computeAtr,
+  ema as computeEma,
+  sma as computeSma,
+} from './strategy/indicators';
 import { EmaCrossoverStrategy } from './strategy/ema-crossover';
 import { MacdCrossoverStrategy } from './strategy/macd-crossover';
 import { AdxTrendStrategy } from './strategy/adx-trend';
@@ -26,8 +35,16 @@ import { RiskManager } from './risk';
 import { OrderExecutor } from './execution';
 import { DashboardServer } from './dashboard';
 import { TradeGuard } from './trade/guard';
-
-dotenv.config();
+import { AlphaPulse, type AlphaPulseConfig } from './alphapulse/engine';
+import { appendTrade, loadTrades } from './persistence/tradeHistory';
+import { StrategyRegistry } from './alphapulse/registry';
+import { VersionStore } from './alphapulse/version-store';
+import { libraryStrategies, libraryCategories } from './strategy/library';
+import {
+  TREND_STRATEGIES,
+  MEAN_REVERSION_STRATEGIES,
+  VOLATILITY_STRATEGIES,
+} from './config/trading';
 
 async function main() {
   const config = loadConfig();
@@ -35,7 +52,12 @@ async function main() {
 
   validateAndExitOnFailure(config, defaultRiskConfig);
 
-  const riskConfig = { ...defaultRiskConfig, leverage: config.bybit.leverage };
+  const settings = loadSettings();
+  const riskConfig = {
+    ...defaultRiskConfig,
+    leverage: config.bybit.leverage,
+    capitalAllocationPercent: settings.capitalAllocationPercent,
+  };
 
   logger.info('AlphaPulse starting...', {
     demo: config.bybit.demo,
@@ -62,8 +84,9 @@ async function main() {
     riskManager,
     executor,
     config.bybit.env,
-    3000,
+    Number(process.env.PORT) || 3000,
     tradeGuard,
+    saveSettings,
   );
 
   const strategies = [
@@ -86,6 +109,125 @@ async function main() {
   let lastTradeTimestamp = Date.now();
   let lastContributingStrategies: string[] = [];
 
+  // -- AlphaPulse: autonomous self-improving engine -------------------------
+  const categoriesByStrategy = new Map<string, string[]>();
+  for (const n of TREND_STRATEGIES) categoriesByStrategy.set(n, ['trend']);
+  for (const n of MEAN_REVERSION_STRATEGIES) categoriesByStrategy.set(n, ['mean_reversion']);
+  for (const n of VOLATILITY_STRATEGIES) categoriesByStrategy.set(n, ['volatility']);
+  for (const [n, cats] of Object.entries(libraryCategories)) categoriesByStrategy.set(n, cats);
+
+  const registry = new StrategyRegistry();
+  const versionStore = new VersionStore();
+  const alphaPulseConfig: AlphaPulseConfig = {
+    symbol: 'BTC/USDT:USDT',
+    backtest: {
+      initialCapital: 1000,
+      stopLossPercent: 1.5,
+      takeProfitPercent: 3,
+      feeRate: 0.00055,
+      minTrades: 20,
+      minConfidence: 0.8,
+      maxBarsOpen: 48,
+    },
+    learningIntervalMs: 10 * 60 * 1000,
+    minActiveScore: 0.35,
+    minActiveStrategies: 5,
+    evolutionIntervalMs: 30 * 60 * 1000,
+    maxCandidates: 8,
+  };
+  const alphaPulse = new AlphaPulse({
+    engine,
+    registry,
+    versionStore,
+    fetchCandles: async (sym, tf, limit) => {
+      const raw = await connector.fetchOHLCV(sym, tf, limit);
+      return raw.map((c) => ({
+        timestamp: c[0],
+        open: c[1],
+        high: c[2],
+        low: c[3],
+        close: c[4],
+        volume: c[5],
+      }));
+    },
+    config: alphaPulseConfig,
+    categoriesByStrategy,
+  });
+  alphaPulse.init();
+  for (const s of libraryStrategies) {
+    alphaPulse.registerCandidate(
+      s,
+      libraryCategories[s.name] ?? ['experimental'],
+      `Library: ${s.name}`,
+    );
+  }
+  alphaPulse.start();
+
+  // Restore recent trade history so the dashboard reflects past trades after a restart.
+  {
+    const history = loadTrades(200);
+    for (const t of history) engine.recordTradeResult(t);
+    if (history.length > 0) {
+      logger.info('Restored trade history from disk', { count: history.length });
+    }
+  }
+
+  /** Entry-time market context captured per symbol so closed trades can be enriched
+   *  for the AI decision engine (regime, volatility, trend, volume, indicators). */
+  interface MarketContext {
+    confidence: number;
+    indicators: Record<string, number | null>;
+    marketRegime: string;
+    volatility: number;
+    trend: string;
+    volume: number;
+  }
+  const positionContexts = new Map<string, MarketContext>();
+
+  function buildMarketContext(data: SanitizedData, confidence: number): MarketContext {
+    const candles = data.candles ?? [];
+    const closes = candles.map((c) => c.close);
+    const highs = candles.map((c) => c.high);
+    const lows = candles.map((c) => c.low);
+    const volumes = candles.map((c) => c.volume);
+    const indicators: Record<string, number | null> = {};
+    let volatility = 0;
+    let trend = 'neutral';
+    let volume = 1;
+
+    if (closes.length >= 2) {
+      const rsiVals = computeRsi(closes, 14);
+      const atrVals = computeAtr(highs, lows, closes, 14);
+      const ema9 = computeEma(closes, 9);
+      const ema21 = computeEma(closes, 21);
+      const sma20 = computeSma(closes, 20);
+      const lastClose = closes[closes.length - 1];
+      indicators.rsi = rsiVals.length ? +rsiVals[rsiVals.length - 1].toFixed(2) : null;
+      indicators.atr = atrVals.length ? +atrVals[atrVals.length - 1].toFixed(2) : null;
+      indicators.ema9 = ema9.length ? +ema9[ema9.length - 1].toFixed(2) : null;
+      indicators.ema21 = ema21.length ? +ema21[ema21.length - 1].toFixed(2) : null;
+      indicators.sma20 = sma20.length ? +sma20[sma20.length - 1].toFixed(2) : null;
+      const atrLast = atrVals.length ? atrVals[atrVals.length - 1] : 0;
+      volatility = lastClose > 0 ? +(atrLast / lastClose).toFixed(4) : 0;
+      const e9 = ema9.length ? ema9[ema9.length - 1] : lastClose;
+      const e21 = ema21.length ? ema21[ema21.length - 1] : lastClose;
+      trend = e9 > e21 ? 'bullish' : e9 < e21 ? 'bearish' : 'neutral';
+      if (volumes.length >= 20) {
+        const avgVol = volumes.slice(-20).reduce((s, v) => s + v, 0) / 20;
+        volume = avgVol > 0 ? +(volumes[volumes.length - 1] / avgVol).toFixed(2) : 1;
+      }
+    }
+
+    return {
+      confidence,
+      indicators,
+      marketRegime: engine.brain.detectRegime(candles).regime,
+      volatility,
+      trend,
+      volume,
+    };
+  }
+
   ReasoningFeed.getInstance().push(
     'SYSTEM',
     `🚀 AlphaPulse starting — mode: ${config.bybit.demo ? 'DEMO' : 'LIVE'}, ${strategies.length} strategies, threshold ${(tradingConfig.consensusThreshold * 100).toFixed(0)}%`,
@@ -93,6 +235,7 @@ async function main() {
 
   dashboard.setMarketDataModule(marketData);
   dashboard.setStrategyEngine(engine);
+  dashboard.setAlphaPulse(alphaPulse);
   dashboard.start();
 
   function recordClosedTrade(
@@ -105,6 +248,26 @@ async function main() {
     exitReason: string,
   ): void {
     const pnlPercent = entryPrice > 0 ? pnl / (entryPrice * positionSize) : 0;
+    const ctx = positionContexts.get(symbol) ?? {
+      confidence: 0,
+      indicators: {},
+      marketRegime: engine.brain.detectRegime([]).regime,
+      volatility: 0,
+      trend: 'neutral',
+      volume: 1,
+    };
+    positionContexts.delete(symbol);
+
+    const isProfitable = pnl > 0;
+    const winLossReason =
+      exitReason === 'stop_loss'
+        ? 'Stop loss hit — adverse move against position'
+        : exitReason === 'take_profit'
+          ? 'Take profit hit — target reached'
+          : exitReason === 'liquidation'
+            ? 'Liquidation — fatal adverse move'
+            : 'Manual / signal close';
+
     const tradeResult: TradeResult = {
       symbol,
       side: side as 'BUY' | 'SELL',
@@ -117,13 +280,22 @@ async function main() {
       exitTime: Date.now(),
       exitReason,
       contributingStrategies: [...lastContributingStrategies],
+      confidence: ctx.confidence,
+      indicators: ctx.indicators,
+      marketRegime: ctx.marketRegime,
+      volatility: ctx.volatility,
+      trend: ctx.trend,
+      volume: ctx.volume,
+      winLossReason: isProfitable ? `WIN — ${winLossReason}` : `LOSS — ${winLossReason}`,
     };
     engine.recordTradeResult(tradeResult);
+    alphaPulse.recordLiveTrade(tradeResult);
+    appendTrade(tradeResult);
     lastTradeTimestamp = Date.now();
   }
 
   const rt = dashboard.getRealtime();
-  rt.on('sl_tp_hit', (hit: any) => {
+  rt.on('sl_tp_hit', (hit: ProtectiveOrderHit) => {
     const notifyKey = `sl_tp:${hit.symbol}:${hit.orderId || hit.stopOrderType}`;
     if (!tradeGuard.shouldNotify(notifyKey)) {
       logger.debug('Duplicate sl_tp_hit event ignored', { notifyKey });
@@ -167,7 +339,7 @@ async function main() {
     );
   });
 
-  rt.on('position_closed', (evt: any) => {
+  rt.on('position_closed', (evt: { symbol: string }) => {
     const notifyKey = `position_closed:${evt.symbol}`;
     if (!tradeGuard.shouldNotify(notifyKey)) {
       logger.debug('Duplicate position_closed event ignored', { notifyKey });
@@ -205,7 +377,7 @@ async function main() {
     );
   });
 
-  rt.on('liquidation', (evt: any) => {
+  rt.on('liquidation', (evt: { symbol: string; filledAmount?: number }) => {
     const notifyKey = `liquidation:${evt.symbol}`;
     if (!tradeGuard.shouldNotify(notifyKey)) {
       logger.debug('Duplicate liquidation event ignored', { notifyKey });
@@ -270,6 +442,48 @@ async function main() {
     startupLog.push(`✗ ${leverageResult.message}`);
   }
 
+  // Auto-cancel any stale resting orders from a previous session before trading.
+  if (conn.ok) {
+    try {
+      const cancelled = await riskManager.autoCancelStaleOrders('BTC/USDT:USDT');
+      if (cancelled > 0) {
+        startupLog.push(`✓ Cancelled ${cancelled} stale order(s)`);
+        logger.info('Startup: stale orders cancelled', { count: cancelled });
+      }
+    } catch (err) {
+      logger.warn('Startup stale-order cancellation skipped', { error: (err as Error).message });
+    }
+  }
+
+  // Reconcile any positions left open on the exchange from a previous session so
+  // the bot does not open a duplicate for a symbol it already holds.
+  if (conn.ok) {
+    try {
+      const openPositions = await connector.fetchOpenPositions('BTC/USDT:USDT');
+      if (openPositions.length > 0) {
+        const synced = riskManager.syncOpenPositions(
+          openPositions.map((p) => ({
+            symbol: p.symbol,
+            side: p.side,
+            entryPrice: p.entryPrice,
+            positionSize: p.size,
+          })),
+        );
+        for (const p of openPositions) {
+          tradeGuard.markSyncedPosition(p.symbol, p.side);
+        }
+        if (synced > 0) {
+          startupLog.push(`✓ Synced ${synced} open position(s) from previous session`);
+          dashboard.setOpenPositions(riskManager.getOpenPositions());
+          dashboard.setDailyPnl(riskManager.getDailyPnl());
+          logger.info('Startup position sync complete', { count: synced });
+        }
+      }
+    } catch (err) {
+      logger.warn('Startup position sync skipped', { error: (err as Error).message });
+    }
+  }
+
   if (conn.ok && leverageResult.ok) {
     dashboard.markConnected();
     ReasoningFeed.getInstance().push('SYSTEM', `✅ Bot ready — all checks passed`, 'BTC/USDT:USDT');
@@ -291,6 +505,16 @@ async function main() {
     if (polling || stopped) return;
     polling = true;
     try {
+      // Do not trade while the realtime feed is disconnected — placing orders
+      // with stale/missing market data during an outage is unsafe. The WebSocket
+      // layer reconnects automatically, after which trading resumes.
+      if (!rt.isConnected()) {
+        logger.warn('Realtime feed disconnected — skipping trade cycle', {
+          mode: config.bybit.demo ? 'DEMO' : 'LIVE',
+        });
+        return;
+      }
+
       const sanitizedData = await marketData.fetchAndSanitize();
 
       if (sanitizedData.manipulationReport) {
@@ -314,7 +538,19 @@ async function main() {
         dashboard.pushSignal(voteResult.signal);
 
         const entryPrice = sanitizedData.candles[sanitizedData.candles.length - 1]?.close ?? 0;
-        const riskResult = await riskManager.evaluate(voteResult.signal, entryPrice);
+
+        const orderBook = sanitizedData.orderBook;
+        let spreadPercent: number | undefined;
+        if (orderBook && orderBook.bids.length > 0 && orderBook.asks.length > 0) {
+          const bid = orderBook.bids[0].price;
+          const ask = orderBook.asks[0].price;
+          const mid = (bid + ask) / 2;
+          if (mid > 0) spreadPercent = ((ask - bid) / mid) * 100;
+        }
+
+        const riskResult = await riskManager.evaluate(voteResult.signal, entryPrice, {
+          spreadPercent,
+        });
 
         if (riskResult.approved && riskResult.approvedSignal) {
           lastTradeTimestamp = Date.now();
@@ -345,6 +581,11 @@ async function main() {
               timestamp: Date.now(),
             };
             riskManager.openPosition(tradeRecord);
+
+            positionContexts.set(
+              tradeRecord.symbol,
+              buildMarketContext(sanitizedData, voteResult.signal.confidence),
+            );
 
             await executor.placeProtectiveOrders(
               riskResult.approvedSignal,
@@ -416,13 +657,62 @@ async function main() {
 
   pollTimer = setTimeout(pollCycle, 1000);
 
-  process.on('SIGINT', async () => {
+  const staleCheckInterval = setInterval(
+    async () => {
+      if (stopped) return;
+      try {
+        await riskManager.autoCancelStaleOrders('BTC/USDT:USDT');
+      } catch {
+        /* non-critical */
+      }
+    },
+    5 * 60 * 1000,
+  );
+
+  let shuttingDown = false;
+  async function shutdown(signal: string): Promise<void> {
+    if (shuttingDown) return;
+    shuttingDown = true;
     stopped = true;
+    logger.info(`Shutdown initiated (${signal})`, { mode: config.bybit.demo ? 'DEMO' : 'LIVE' });
     if (pollTimer) clearTimeout(pollTimer);
-    dashboard.stop();
+    clearInterval(staleCheckInterval);
+    try {
+      dashboard.stop();
+    } catch (err) {
+      logger.warn('Error during dashboard shutdown', { error: (err as Error).message });
+    }
+    // Best-effort: cancel any open resting orders so a restart does not leave
+    // orphaned orders. Within-session positions are left to the exchange and
+    // reconciled on the next startup via position sync.
+    try {
+      await riskManager.autoCancelStaleOrders('BTC/USDT:USDT');
+    } catch {
+      /* non-critical */
+    }
     await new Promise((r) => setTimeout(r, 100));
-    logger.info('Bot stopped');
+    logger.info('Bot stopped cleanly');
     process.exit(0);
+  }
+
+  process.on('SIGINT', () => void shutdown('SIGINT'));
+  process.on('SIGTERM', () => void shutdown('SIGTERM'));
+
+  // Crash-safety: log fatal errors and exit with a non-zero code so the platform
+  // (e.g. Railway restartPolicy: ON_CRASH) restarts the process. Continuing in
+  // an unknown state is riskier than a clean restart for a trading bot.
+  process.on('uncaughtException', (err) => {
+    logger.error('Uncaught exception — exiting for restart', {
+      error: (err as Error).message,
+      stack: (err as Error).stack,
+    });
+    process.exit(1);
+  });
+  process.on('unhandledRejection', (reason) => {
+    logger.error('Unhandled rejection — exiting for restart', {
+      error: reason instanceof Error ? reason.message : String(reason),
+    });
+    process.exit(1);
   });
 }
 

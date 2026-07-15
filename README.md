@@ -104,3 +104,44 @@ Metrics computed: win rate, max drawdown, Sharpe ratio, total return, number of 
 | Volume Breakout | Price breaks support/resistance with volume >1.5x avg | Lookback: 20, vol multiplier: 1.5x |
 
 At least 2 of 3 strategies must agree before a signal is emitted. Signals are suppressed if the manipulation filter detects high-severity spoofing or wash trading.
+
+## Production Deployment (Railway)
+
+The bot is production-ready for [Railway](https://railway.app):
+
+- **Auto-restart on crash** via `restartPolicyType: ON_CRASH` (see `railway.json`).
+- **Health checks** via `GET /health` (returns `{ status: "ok", ... }`).
+- **WebSocket auto-reconnect** with exponential backoff + fallback URL.
+- **Graceful shutdown** on `SIGINT`/`SIGTERM` (cancels stale orders, stops the dashboard).
+- **Safe internet-disconnection handling** — the trade loop pauses while the realtime feed is down and resumes automatically on reconnect.
+- **No duplicate orders after restart** — stale resting orders are cancelled and open exchange positions are reconciled into the risk manager on startup.
+- **Persistence** — settings, strategy learning history, and trade history are written to disk and survive process restarts.
+
+### Deploy steps
+
+1. Push the repo to GitHub and create a new Railway project from the repo.
+2. Add the required environment variables in the Railway dashboard (or copy `.env.example` → `.env` locally; Railway injects them directly, no `.env` file needed):
+   - `BYBIT_API_KEY`, `BYBIT_API_SECRET`
+   - `USE_DEMO=true` (demo) or `false` (live)
+   - `BYBIT_LEVERAGE` (capped at 5x)
+3. Railway auto-detects the Node project, runs `npm run build`, and starts with `npm start` (the `PORT` env var is injected automatically — the dashboard listens on it).
+4. The `/health` endpoint is used by Railway's healthcheck.
+
+### Persisting state across redeploys
+
+Railway's filesystem is reset on each new deploy, but **persists across process restarts**. To keep settings / learning history / trade history across redeploys, mount a Railway **volume** at the data directory. Set `DATA_DIR` (default `logs`) to the mounted path, e.g. a volume mounted at `/app/data` with `DATA_DIR=/app/data`.
+
+All persistent files (relative to `DATA_DIR`):
+
+| File | Contents |
+|---|---|
+| `settings.json` | Capital-allocation setting |
+| `alphapulse/registry.json` | Strategy version history + scores |
+| `alphapulse/evolution.log.jsonl` | Strategy evolution audit log |
+| `trades.log.jsonl` | Closed-trade history |
+| `combined.log`, `error.log` | Rotated application logs |
+
+### Live trading
+
+Set `USE_DEMO=false`. The config validator will refuse to start in live mode unless conservative risk limits are configured (see *Demo vs Live Mode* above). Review your API key permissions (trade, not withdraw) before going live.
+

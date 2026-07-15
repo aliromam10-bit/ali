@@ -9,9 +9,14 @@ import {
 import { type TradingConfig } from '../config/trading';
 import { logger, logManipulation } from '../utils';
 import { ReasoningFeed } from '../reasoning/feed';
-import ccxt from 'ccxt';
+import ccxt, { type Exchange } from 'ccxt';
 
-const exchangeCache = new Map<string, any>();
+const exchangeCache = new Map<string, Exchange>();
+
+// Funding rates update ~every 8h; cache per-symbol for 1h to avoid a REST call
+// on every poll cycle (every 5s) — important for long-running 24/7 deployments.
+const FUNDING_CACHE_TTL_MS = 60 * 60 * 1000;
+const fundingCache = new Map<string, { rate: number; ts: number }>();
 
 interface DetectorContext {
   symbol: string;
@@ -478,16 +483,30 @@ export async function detectFundingRateSpike(
       }
       exchangeCache.set('bybit_funding', exchange);
     }
+    const mainSymbol = symbol.replace(':USDT', '');
+    const cacheKey = symbol;
+    const cached = fundingCache.get(cacheKey);
+    if (cached && Date.now() - cached.ts < FUNDING_CACHE_TTL_MS) {
+      const rate = Math.abs(cached.rate);
+      if (rate > config.manipulation.fundingRateSpikeThreshold) {
+        return {
+          detector: 'funding_rate_spike',
+          score: 60,
+          reason: `Funding rate spike detected: ${(rate * 100).toFixed(3)}% (cached)`,
+        };
+      }
+      return null;
+    }
     let fundingRates: any;
     try {
       fundingRates = await exchange.fetchFundingRates();
     } catch {
       return null;
     }
-    const mainSymbol = symbol.replace(':USDT', '');
     const rateEntry = (fundingRates as any)[symbol] ?? (fundingRates as any)[mainSymbol];
     if (!rateEntry) return null;
     const rate = Math.abs(rateEntry.fundingRate ?? 0);
+    fundingCache.set(cacheKey, { rate: rateEntry.fundingRate ?? 0, ts: Date.now() });
     if (rate > config.manipulation.fundingRateSpikeThreshold) {
       return {
         detector: 'funding_rate_spike',

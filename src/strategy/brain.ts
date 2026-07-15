@@ -1,5 +1,5 @@
 import { type RawCandle as Candle } from '../data/types';
-import { adx as computeADX } from './indicators';
+import { adx as computeADX, bollinger } from './indicators';
 import {
   TREND_STRATEGIES,
   MEAN_REVERSION_STRATEGIES,
@@ -73,10 +73,10 @@ export class Brain {
 
   private computeBBWidth(closes: number[], period = 20): number {
     if (closes.length < period) return 0;
-    const slice = closes.slice(-period);
-    const mean = slice.reduce((a, b) => a + b, 0) / period;
-    const std = Math.sqrt(slice.reduce((sum, v) => sum + (v - mean) ** 2, 0) / period);
-    return mean > 0 ? (2 * std) / mean : 0;
+    const { middle, upper, lower } = bollinger(closes, period, 2);
+    if (middle.length === 0) return 0;
+    const i = middle.length - 1;
+    return middle[i] > 0 ? (upper[i] - lower[i]) / middle[i] : 0;
   }
 
   private computeVolatility(closes: number[]): number {

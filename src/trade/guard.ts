@@ -16,6 +16,7 @@ export interface OrderGuardCheck {
 }
 
 const DEFAULT_COOLDOWN_MS = 5 * 60 * 1000;
+const MAX_SEEN_IDS = 5000;
 
 /**
  * Production-safe trade guard.
@@ -71,7 +72,9 @@ export class TradeGuard {
   }
 
   markOrderId(orderId: string): void {
-    if (orderId) this.seenOrderIds.add(orderId);
+    if (!orderId) return;
+    if (this.seenOrderIds.size >= MAX_SEEN_IDS) this.seenOrderIds.clear();
+    this.seenOrderIds.add(orderId);
   }
 
   hasSeenExecutionId(executionId: string): boolean {
@@ -79,7 +82,9 @@ export class TradeGuard {
   }
 
   markExecutionId(executionId: string): void {
-    if (executionId) this.seenExecutionIds.add(executionId);
+    if (!executionId) return;
+    if (this.seenExecutionIds.size >= MAX_SEEN_IDS) this.seenExecutionIds.clear();
+    this.seenExecutionIds.add(executionId);
   }
 
   // ---------------------------------------------------------------------------
@@ -91,7 +96,9 @@ export class TradeGuard {
   }
 
   markSignalProcessed(signalId: string): void {
-    if (signalId) this.seenSignalIds.add(signalId);
+    if (!signalId) return;
+    if (this.seenSignalIds.size >= MAX_SEEN_IDS) this.seenSignalIds.clear();
+    this.seenSignalIds.add(signalId);
   }
 
   // ---------------------------------------------------------------------------
@@ -235,6 +242,22 @@ export class TradeGuard {
       if (orderId) existing.orderId = orderId;
     }
     logger.info('ORDER FILLED', { symbol, orderId });
+  }
+
+  /**
+   * Registers a position that already exists on the exchange (e.g. discovered at
+   * startup before any order was placed this session) so the guard refuses to
+   * open a duplicate for the same symbol.
+   */
+  markSyncedPosition(symbol: string, side: TradeSide): void {
+    if (this.activeTrades.has(symbol)) return;
+    this.activeTrades.set(symbol, {
+      symbol,
+      side,
+      status: 'open',
+      startedAt: Date.now(),
+    });
+    logger.info('SYNCED POSITION REGISTERED', { symbol, side });
   }
 
   /** Closes the active trade for the symbol. The cooldown keeps running. */

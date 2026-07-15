@@ -1,5 +1,5 @@
 export type FeedCategory =
-  'DATA' | 'STRATEGY' | 'RISK' | 'MANIPULATION' | 'EXECUTION' | 'SYSTEM' | 'BRAIN';
+  'DATA' | 'STRATEGY' | 'RISK' | 'MANIPULATION' | 'EXECUTION' | 'SYSTEM' | 'BRAIN' | 'ALPHAPULSE';
 
 export interface FeedMessage {
   id: number;

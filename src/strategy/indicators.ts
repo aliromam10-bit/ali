@@ -146,23 +146,9 @@ export function bollinger(
   stdDev = 2,
 ): { middle: number[]; upper: number[]; lower: number[] } {
   const middle = sma(values, period);
-  const upper: number[] = [];
-  const lower: number[] = [];
-  let sum = 0;
-  let sumSq = 0;
-  for (let i = 0; i < values.length; i++) {
-    sum += values[i];
-    sumSq += values[i] ** 2;
-    if (i >= period - 1) {
-      const mean = sum / period;
-      const variance = sumSq / period - mean ** 2;
-      const std = Math.sqrt(Math.max(variance, 0));
-      upper.push(mean + stdDev * std);
-      lower.push(mean - stdDev * std);
-      sum -= values[i - period + 1];
-      sumSq -= values[i - period + 1] ** 2;
-    }
-  }
+  const std = stddev(values, period);
+  const upper = middle.map((m, i) => m + stdDev * (std[i] ?? 0));
+  const lower = middle.map((m, i) => m - stdDev * (std[i] ?? 0));
   return { middle, upper, lower };
 }
 

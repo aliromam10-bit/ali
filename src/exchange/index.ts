@@ -11,6 +11,18 @@ import { type AppConfig } from '../config';
 import { logger } from '../utils';
 import { sleep } from '../utils/helpers';
 
+/** A position currently open on the exchange. */
+export interface OpenPosition {
+  symbol: string;
+  side: 'BUY' | 'SELL';
+  /** Size in base contracts/coins. */
+  size: number;
+  entryPrice: number;
+  leverage: number;
+  /** Position notional value in quote currency. */
+  notional: number;
+}
+
 async function withRetry<T>(fn: () => Promise<T>, maxRetries = 3): Promise<T> {
   let lastError: any;
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
@@ -231,6 +243,59 @@ export class BybitConnector {
 
   async fetchOpenOrders(symbol?: string): Promise<Order[]> {
     return withRetry(() => this.exchange.fetchOpenOrders(symbol));
+  }
+
+  /** Fetches open positions for `symbol` (or all symbols) from Bybit. */
+  async fetchOpenPositions(symbol?: string): Promise<OpenPosition[]> {
+    try {
+      const positions = await withRetry(() =>
+        this.exchange.fetchPositions(symbol ? [symbol] : undefined),
+      );
+      const result: OpenPosition[] = [];
+      for (const p of positions) {
+        const size = Number(
+          (p as any).contracts ?? (p as any).info?.size ?? (p as any).info?.qty ?? 0,
+        );
+        if (!Number.isFinite(size) || size <= 0) continue;
+        const sym = (p as any).symbol ?? (p as any).info?.symbol;
+        if (!sym) continue;
+        result.push({
+          symbol: sym,
+          side: (p as any).side === 'short' ? 'SELL' : 'BUY',
+          size,
+          entryPrice: Number((p as any).entryPrice ?? (p as any).info?.avgPrice ?? 0),
+          leverage: Number((p as any).leverage ?? (p as any).info?.leverage ?? 0),
+          notional: Number((p as any).notional ?? (p as any).info?.positionValue ?? 0),
+        });
+      }
+      return result;
+    } catch (err) {
+      logger.error('fetchOpenPositions failed', { error: (err as Error).message });
+      return [];
+    }
+  }
+
+  /** Cancels orders that have been resting longer than `maxAgeMs`. Returns count cancelled. */
+  async cancelStaleOrders(symbol: string, maxAgeMs: number): Promise<number> {
+    const openOrders = await withRetry(() => this.exchange.fetchOpenOrders(symbol));
+    let cancelled = 0;
+    for (const o of openOrders) {
+      if (!o.id) continue;
+      const age = Date.now() - (o.timestamp ?? 0);
+      if (age > maxAgeMs || Number.isNaN(age)) {
+        try {
+          await this.cancelOrder(o.id, symbol);
+          cancelled++;
+          logger.info('Stale order cancelled', { orderId: o.id, ageMs: age });
+        } catch (err) {
+          logger.warn('Failed to cancel stale order', {
+            orderId: o.id,
+            error: (err as Error).message,
+          });
+        }
+      }
+    }
+    return cancelled;
   }
 
   async fetchOrder(id: string, symbol?: string): Promise<Order> {

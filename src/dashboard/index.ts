@@ -14,9 +14,12 @@ import { type TradeSignal, type StrategyAuditRecord } from '../strategy/types';
 import { type ManipulationReport, type RawCandle } from '../data/types';
 import { logger } from '../utils';
 import { ReasoningFeed } from '../reasoning/feed';
+import { type FeedMessage } from '../reasoning/types';
 import { BybitRealtime } from '../data/realtime';
 import { type BybitEnvConfig } from '../config/env';
+import { type AppSettings, saveSettings as persistSettings } from '../config/settings';
 import { type StrategyPerformance, type TradeResult } from '../strategy/types';
+import { type AlphaPulse } from '../alphapulse/engine';
 import {
   ema,
   rsi,
@@ -113,6 +116,7 @@ export class DashboardServer {
   private realtime: BybitRealtime;
   private marketDataModule: MarketDataModule | null = null;
   private strategyEngine: StrategyEngine | null = null;
+  private alphaPulse: AlphaPulse | null = null;
   private intervalHandle: ReturnType<typeof setInterval> | null = null;
   private balanceRefreshHandle: ReturnType<typeof setInterval> | null = null;
   private lastConnectedAt: string | null = null;
@@ -174,8 +178,9 @@ export class DashboardServer {
     riskManager: RiskManager,
     executor: OrderExecutor,
     envConfig: BybitEnvConfig,
-    port = 3000,
+    port = Number(process.env.PORT) || 3000,
     guard: TradeGuard = new TradeGuard(),
+    private saveSettingsFn: (s: AppSettings) => void = persistSettings,
   ) {
     this.connector = connector;
     this.riskManager = riskManager;
@@ -215,6 +220,23 @@ export class DashboardServer {
     }
 
     this.app.post('/api/trade', (req, res) => this.handleTrade(req, res));
+    this.app.post('/api/settings', (req, res) => this.handleSettings(req, res));
+
+    // Lightweight health check for platform monitoring (e.g. Railway healthcheck).
+    this.app.get('/health', (_req, res) => {
+      const uptimeSec = Math.floor((Date.now() - this.startTime) / 1000);
+      const wsConnected = this.realtime.isConnected();
+      res.status(200).json({
+        status: 'ok',
+        uptimeSec,
+        mode: this.systemData.botStatus,
+        apiConnected: this.systemData.apiConnected,
+        wsConnected,
+        openPositions: this.openPositions.length,
+        dailyPnl: +this.dailyPnl.toFixed(2),
+        timestamp: new Date().toISOString(),
+      });
+    });
 
     this.createServer();
   }
@@ -230,6 +252,9 @@ export class DashboardServer {
   }
   setStrategyEngine(engine: StrategyEngine): void {
     this.strategyEngine = engine;
+  }
+  setAlphaPulse(alphaPulse: AlphaPulse): void {
+    this.alphaPulse = alphaPulse;
   }
   pushSignal(signal: TradeSignal): void {
     this.recentSignals.unshift(signal);
@@ -579,6 +604,97 @@ export class DashboardServer {
     this.systemData.wsConnected = this.realtime.isConnected();
   }
 
+  private buildPerformance(): Record<string, unknown> {
+    const trades = this.tradeResults;
+    const total = trades.length;
+    const wins = trades.filter((t) => t.pnl > 0).length;
+    const losses = trades.filter((t) => t.pnl < 0).length;
+    const winRate = total > 0 ? wins / total : 0;
+
+    const grossProfit = trades.filter((t) => t.pnl > 0).reduce((s, t) => s + t.pnl, 0);
+    const grossLoss = Math.abs(trades.filter((t) => t.pnl < 0).reduce((s, t) => s + t.pnl, 0));
+    const profitFactor =
+      grossLoss > 0 ? +(grossProfit / grossLoss).toFixed(2) : grossProfit > 0 ? Infinity : 0;
+
+    // Max drawdown over the closed-trade equity curve.
+    let peak = this.balance.totalEquity || 0;
+    let maxDrawdown = 0;
+    let running = peak;
+    for (const t of trades) {
+      running += t.pnl;
+      if (running > peak) peak = running;
+      const dd = peak - running;
+      if (dd > maxDrawdown) maxDrawdown = dd;
+    }
+
+    const now = Date.now();
+    const dayMs = 24 * 60 * 60 * 1000;
+    const sumPnl = (from: number) =>
+      +trades
+        .filter((t) => now - t.exitTime <= from)
+        .reduce((s, t) => s + t.pnl, 0)
+        .toFixed(2);
+
+    const perfs = this.strategyPerformances;
+    const avgConfidence =
+      perfs.length > 0 ? perfs.reduce((s, p) => s + (p.confidence ?? 1), 0) / perfs.length : 1;
+
+    const totalSize = this.openPositions.reduce((s, p) => s + p.positionSize, 0);
+    const cfg = this.riskManager.getConfig();
+
+    return {
+      totalTrades: total,
+      wins,
+      losses,
+      winRate: +winRate.toFixed(4),
+      profitFactor,
+      maxDrawdown: +maxDrawdown.toFixed(2),
+      dailyPnl: sumPnl(dayMs),
+      weeklyPnl: sumPnl(7 * dayMs),
+      monthlyPnl: sumPnl(30 * dayMs),
+      aiConfidence: +Math.min(1, avgConfidence).toFixed(4),
+      aiConfidenceRaw: +avgConfidence.toFixed(3),
+      currentLeverage: cfg.leverage ?? 1,
+      openPositionSize: +totalSize.toFixed(8),
+      riskPercent: +(cfg.maxRiskPerTrade * 100).toFixed(2),
+      consecutiveLosses: this.riskManager.getStatus().consecutiveLosses,
+      halted: this.riskManager.getStatus().halted,
+    };
+  }
+
+  private buildAlphaPulse(): Record<string, unknown> | null {
+    if (!this.alphaPulse) return null;
+    const ranked = this.alphaPulse
+      .getRankings()
+      .slice(0, 15)
+      .map((m) => ({
+        name: m.name,
+        version: m.version,
+        status: m.status,
+        compositeScore: m.metrics?.compositeScore ?? 0,
+        sharpe: m.metrics?.sharpe ?? 0,
+        sortino: m.metrics?.sortino ?? 0,
+        calmar: m.metrics?.calmar ?? 0,
+        maxDrawdown: m.metrics?.maxDrawdown ?? 0,
+        winRate: m.metrics?.winRate ?? 0,
+        expectancy: m.metrics?.expectancy ?? 0,
+        trades: m.metrics?.totalTrades ?? 0,
+        lineage: m.lineage,
+      }));
+    const daily = this.alphaPulse.getReport('daily');
+    return {
+      strategyCount: ranked.length,
+      rankings: ranked,
+      regime: daily.regime,
+      summary: daily.summary,
+      activated: daily.activated,
+      disabled: daily.disabled,
+      evolved: daily.evolved,
+      lessonsLearned: daily.lessonsLearned,
+      performanceDelta: daily.performanceDelta,
+    };
+  }
+
   private collectPayload(): WsPayload {
     const tk = this.ticker || {};
     const price = tk?.lastPrice || 0;
@@ -642,6 +758,14 @@ export class DashboardServer {
           realizedPnl: this.balance.realizedPnl,
           dailyPnl: this.dailyPnl,
         },
+        capital: {
+          totalBalance: this.balance.totalEquity,
+          capitalAllocationPercent: this.riskManager.getConfig().capitalAllocationPercent,
+          allocatedCapital: +(
+            this.balance.totalEquity *
+            (this.riskManager.getConfig().capitalAllocationPercent / 100)
+          ).toFixed(2),
+        },
         positions,
         ai: this.cachedIndicators,
         risk: this.riskPanel,
@@ -652,20 +776,33 @@ export class DashboardServer {
         execution: this.executionPanel,
         tradeHistory: this.recentSignals.slice(0, 20),
         logs: (() => {
-          const all = ReasoningFeed.getInstance().getMessages();
+          const buckets: Record<string, FeedMessage[]> = {
+            DATA: [],
+            STRATEGY: [],
+            RISK: [],
+            EXECUTION: [],
+            BRAIN: [],
+            SYSTEM: [],
+          };
+          for (const m of ReasoningFeed.getInstance().getMessages()) {
+            const b = buckets[m.category];
+            if (b) b.push(m);
+          }
           return {
-            data: all.filter((m) => m.category === 'DATA').slice(-50),
-            strategy: all.filter((m) => m.category === 'STRATEGY').slice(-50),
-            risk: all.filter((m) => m.category === 'RISK').slice(-50),
-            execution: all.filter((m) => m.category === 'EXECUTION').slice(-50),
-            brain: all.filter((m) => m.category === 'BRAIN').slice(-50),
-            system: all.filter((m) => m.category === 'SYSTEM').slice(-50),
+            data: buckets.DATA.slice(-50),
+            strategy: buckets.STRATEGY.slice(-50),
+            risk: buckets.RISK.slice(-50),
+            execution: buckets.EXECUTION.slice(-50),
+            brain: buckets.BRAIN.slice(-50),
+            system: buckets.SYSTEM.slice(-50),
           };
         })(),
         audit: this.latestAuditRecord,
         manipulation: this.latestManipulationReport,
         strategyPerformances: this.strategyPerformances,
         tradeResults: this.tradeResults,
+        performance: this.buildPerformance(),
+        alphapulse: this.buildAlphaPulse(),
         strategyVotes: this.latestAuditRecord
           ? {
               buy: this.latestAuditRecord.buyScore,
@@ -692,6 +829,25 @@ export class DashboardServer {
   private handleWsConnection(ws: WebSocket): void {
     ws.send(JSON.stringify(this.collectPayload()));
     ws.on('close', () => {});
+  }
+
+  private handleSettings(req: express.Request, res: express.Response): void {
+    const { capitalAllocationPercent } = req.body as { capitalAllocationPercent?: number };
+    const pct =
+      capitalAllocationPercent === undefined ? undefined : Number(capitalAllocationPercent);
+    if (pct === undefined || !Number.isFinite(pct) || pct < 1 || pct > 100) {
+      res
+        .status(400)
+        .json({ success: false, message: 'Capital allocation must be between 1% and 100%' });
+      return;
+    }
+    const result = this.riskManager.setCapitalAllocationPercent(pct);
+    if (!result.success) {
+      res.status(400).json({ success: false, message: result.reason ?? 'invalid value' });
+      return;
+    }
+    this.saveSettingsFn({ capitalAllocationPercent: result.value! });
+    res.json({ success: true, capitalAllocationPercent: result.value });
   }
 
   private async handleTrade(req: express.Request, res: express.Response): Promise<void> {
@@ -733,18 +889,61 @@ export class DashboardServer {
       return;
     }
 
+    // Determine entry price (used for margin / capital-allocation checks).
+    let entryPrice = this.ticker?.lastPrice ?? 0;
+    if (!entryPrice) {
+      try {
+        const tk = await this.connector.fetchTicker(symbol);
+        entryPrice = Number(tk.last ?? (tk as any).lastPrice ?? 0);
+      } catch {
+        entryPrice = 0;
+      }
+    }
+
+    // Enforce capital allocation + existing risk limits before placing the order.
+    const validation = await this.riskManager.validateManualOrder(
+      symbol,
+      tradeSide,
+      tradeAmount,
+      entryPrice,
+    );
+    if (!validation.allowed) {
+      logger.warn('One-click trade rejected by risk manager', {
+        symbol,
+        side: tradeSide,
+        reason: validation.reason,
+      });
+      ReasoningFeed.getInstance().push(
+        'EXECUTION',
+        `⚠️ One-click ${tradeSide} ${symbol} blocked — ${validation.reason}`,
+        symbol,
+      );
+      res.status(429).json({ success: false, message: validation.reason ?? 'trade blocked' });
+      return;
+    }
+
+    const finalAmount = validation.cappedAmount ?? tradeAmount;
+    if (finalAmount < tradeAmount) {
+      ReasoningFeed.getInstance().push(
+        'EXECUTION',
+        `⚠️ One-click ${tradeSide} ${symbol} amount capped from ${tradeAmount} to ${finalAmount} (allocated capital limit)`,
+        symbol,
+      );
+    }
+
     logger.info('One-click trade', {
       side: tradeSide,
-      amount: tradeAmount,
+      amount: finalAmount,
+      requested: tradeAmount,
       symbol,
       type: tradeType,
     });
 
-    this.executionPanel.lastOrder = `${tradeSide} ${tradeAmount} ${symbol}`;
+    this.executionPanel.lastOrder = `${tradeSide} ${finalAmount} ${symbol}`;
     this.executionPanel.executionTime = Date.now();
 
     try {
-      const result = await this.executor.manualMarketOrder(symbol, tradeSide, tradeAmount);
+      const result = await this.executor.manualMarketOrder(symbol, tradeSide, finalAmount);
       if (result.success) {
         this.executionPanel.executionResult = 'filled';
         this.executionPanel.slippage = 0;
@@ -753,18 +952,18 @@ export class DashboardServer {
 
         ReasoningFeed.getInstance().push(
           'EXECUTION',
-          `✅ One-click ${tradeSide} ${tradeAmount} BTC filled`,
+          `✅ One-click ${tradeSide} ${finalAmount} BTC filled`,
           symbol,
         );
 
-        const entryPrice =
+        entryPrice =
           this.ticker?.lastPrice || this.realtime.getLatestTicker('BTCUSDT')?.lastPrice || 0;
 
         const tradeRecord: TradeRecord = {
           symbol,
           side: tradeSide as 'BUY' | 'SELL',
           entryPrice,
-          positionSize: tradeAmount,
+          positionSize: finalAmount,
           stopLoss: 0,
           takeProfit: 0,
           timestamp: Date.now(),
@@ -791,18 +990,18 @@ export class DashboardServer {
               confidence: 1,
               id: `manual:${symbol}:${Date.now()}:${Math.random().toString(36).slice(2, 10)}`,
               metadata: {},
-              positionSize: tradeAmount,
+              positionSize: finalAmount,
               stopLoss,
               takeProfit,
               riskAmount: 0,
             } as ApprovedTradeSignal,
-            tradeAmount,
+            finalAmount,
           );
         } else {
           logger.warn('Manual trade: ticker price unavailable, SL/TP not placed', { symbol });
         }
 
-        res.json({ success: true, message: `${tradeSide} ${tradeAmount} BTC executed` });
+        res.json({ success: true, message: `${tradeSide} ${finalAmount} BTC executed` });
       } else {
         this.executionPanel.executionResult = 'failed';
         this.executionPanel.executionTime = Date.now() - this.executionPanel.executionTime;

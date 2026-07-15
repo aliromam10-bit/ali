@@ -289,6 +289,27 @@ export class OrderExecutor {
           };
         }
 
+        if (spreadInfo.slippagePercent > this.config.slippageTolerance) {
+          this.feed.push(
+            'EXECUTION',
+            `❌ Order ${signal.type} ${sym} cancelled — est. slippage ${spreadInfo.slippagePercent.toFixed(3)}% exceeds max ${this.config.slippageTolerance}%`,
+            sym,
+          );
+          logger.warn('Slippage too high, rejecting order', {
+            symbol: sym,
+            slippagePercent: spreadInfo.slippagePercent,
+            maxAllowed: this.config.slippageTolerance,
+          });
+          return {
+            signal,
+            status: 'cancelled',
+            filledAmount: 0,
+            avgFillPrice: 0,
+            chunks: [],
+            error: `slippage ${spreadInfo.slippagePercent.toFixed(3)}% exceeds max ${this.config.slippageTolerance}%`,
+          };
+        }
+
         const sizes = this.splitOrder(signal.positionSize);
         if (sizes.length === 0) {
           this.feed.push(
@@ -583,8 +604,10 @@ export class OrderExecutor {
       const midPrice = (bidNum + askNum) / 2;
       const spread = askNum - bidNum;
       const spreadPercent = (spread / midPrice) * 100;
+      // A market order pays the full half-spread as immediate slippage.
+      const slippagePercent = (spread / 2 / midPrice) * 100;
 
-      return { spread, spreadPercent, midPrice, bid: bidNum, ask: askNum };
+      return { spread, spreadPercent, slippagePercent, midPrice, bid: bidNum, ask: askNum };
     } catch {
       return null;
     }

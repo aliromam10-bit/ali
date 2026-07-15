@@ -57,6 +57,20 @@ export interface TradeResult {
   exitTime: number;
   exitReason: string;
   contributingStrategies: string[];
+  /** Consensus confidence at entry (0..1). */
+  confidence: number;
+  /** Snapshot of key indicators at entry time. */
+  indicators: Record<string, number | null>;
+  /** Market regime at entry (e.g. trending_up, ranging, volatile). */
+  marketRegime: string;
+  /** Realized volatility (e.g. ATR/price) at entry (0..1). */
+  volatility: number;
+  /** Dominant trend at entry (bullish/bearish/neutral). */
+  trend: string;
+  /** Relative volume at entry vs recent average (e.g. 1.0 = average). */
+  volume: number;
+  /** Why the trade won or lost — used by the AI engine for continuous improvement. */
+  winLossReason: string;
 }
 
 export interface StrategyPerformance {
@@ -68,4 +82,6 @@ export interface StrategyPerformance {
   winRate: number;
   avgPnl: number;
   weight: number;
+  /** Adaptive AI confidence (0.3..1.5). Increased for successful patterns, reduced for losing. */
+  confidence: number;
 }

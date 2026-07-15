@@ -5,10 +5,25 @@ export interface RiskConfig {
   maxDailyLoss: number;
   maxOpenPositions: number;
   defaultStopLossPercent: number;
-  defaultTakeProfitPercent: number;
   minConfidence: number;
   minPositionSizeUsd: number;
   leverage: number;
+  /** Minimum reward:risk ratio (TP distance / SL distance). Below this a trade is rejected. */
+  minRewardRiskRatio: number;
+  /** Maximum allowable bid/ask spread (%). Above this a trade is rejected. */
+  maxSpreadPercent: number;
+  /**
+   * Percentage of the total account balance the bot is allowed to trade with
+   * (1–100). All position sizing and exposure limits use ONLY this allocated
+   * capital; the bot never uses more than this fraction of the account.
+   */
+  capitalAllocationPercent: number;
+  /** Halt trading after this many consecutive losing trades... */
+  haltAfterConsecutiveLosses: number;
+  /** ...and remain halted until the next UTC day. */
+  haltUntilNextUtcDay: boolean;
+  /** Orders open longer than this (ms) are considered stale and auto-cancelled. */
+  staleOrderMaxAgeMs: number;
 }
 
 export const defaultRiskConfig: RiskConfig = {
@@ -16,10 +31,15 @@ export const defaultRiskConfig: RiskConfig = {
   maxDailyLoss: 0.05,
   maxOpenPositions: 3,
   defaultStopLossPercent: 0.02,
-  defaultTakeProfitPercent: 0.04,
-  minConfidence: 0.3,
+  minConfidence: 0.8,
   minPositionSizeUsd: 0.5,
   leverage: 5,
+  minRewardRiskRatio: 2,
+  maxSpreadPercent: 0.1,
+  capitalAllocationPercent: 10,
+  haltAfterConsecutiveLosses: 3,
+  haltUntilNextUtcDay: true,
+  staleOrderMaxAgeMs: 5 * 60 * 1000,
 };
 
 export interface RiskEvaluation {

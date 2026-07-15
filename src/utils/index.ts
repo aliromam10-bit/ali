@@ -1,5 +1,7 @@
 import winston from 'winston';
+import fs from 'fs';
 import path from 'path';
+import { getDataDir } from '../persistence/paths';
 
 const SENSITIVE_KEYS = new Set(['apiKey', 'apiSecret', 'secret', 'key', 'password', 'token']);
 
@@ -17,7 +19,13 @@ export function sanitize(data: Record<string, unknown>): Record<string, unknown>
   return result;
 }
 
-const logsDir = path.resolve(process.cwd(), 'logs');
+const logsDir = getDataDir();
+// Ensure the log directory exists before winston's file transports open it.
+try {
+  if (!fs.existsSync(logsDir)) fs.mkdirSync(logsDir, { recursive: true });
+} catch {
+  /* non-fatal: console transport still works */
+}
 
 export const logger = winston.createLogger({
   level: process.env.LOG_LEVEL ?? 'info',

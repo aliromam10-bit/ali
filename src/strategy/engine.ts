@@ -18,6 +18,7 @@ export class StrategyEngine {
   private readonly strategies: IStrategy[];
   private readonly config: TradingConfig;
   private readonly weightMap: Map<string, number>;
+  private readonly enabled: Set<string>;
   readonly brain: Brain;
   private lastRegime: RegimeResult | null = null;
   private tradeResults: TradeResult[] = [];
@@ -28,8 +29,54 @@ export class StrategyEngine {
     this.strategies = strategies;
     this.config = config;
     this.weightMap = new Map(config.strategyWeights.map((w) => [w.name, w.weight]));
+    this.enabled = new Set(strategies.map((s) => s.name));
     this.brain = new Brain();
     this.initPerformances();
+  }
+
+  /** Names of all strategies currently known to the engine (live or candidate). */
+  getStrategyNames(): string[] {
+    return this.strategies.map((s) => s.name);
+  }
+
+  /** Live IStrategy instance by name (used by the autonomous evolver). */
+  getInstance(name: string): IStrategy | undefined {
+    return this.strategies.find((s) => s.name === name);
+  }
+
+  /** Add a new strategy (e.g. a validated candidate promoted by AlphaPulse). */
+  addStrategy(strategy: IStrategy): void {
+    if (this.strategies.some((s) => s.name === strategy.name)) return;
+    this.strategies.push(strategy);
+    this.enabled.add(strategy.name);
+    this.weightMap.set(strategy.name, 1);
+    if (!this.strategyPerformances.has(strategy.name)) {
+      this.strategyPerformances.set(strategy.name, {
+        strategy: strategy.name,
+        trades: 0,
+        wins: 0,
+        losses: 0,
+        totalPnl: 0,
+        winRate: 0,
+        avgPnl: 0,
+        weight: 1,
+        confidence: 1,
+      });
+    }
+  }
+
+  setEnabled(name: string, enabled: boolean): void {
+    if (enabled) this.enabled.add(name);
+    else this.enabled.delete(name);
+  }
+
+  isEnabled(name: string): boolean {
+    return this.enabled.has(name);
+  }
+
+  /** Adjust a strategy's consensus weight (used by the autonomous engine). */
+  setWeight(name: string, weight: number): void {
+    this.weightMap.set(name, +Math.max(0.1, Math.min(2, weight)).toFixed(2));
   }
 
   private initPerformances(): void {
@@ -43,6 +90,7 @@ export class StrategyEngine {
         winRate: 0,
         avgPnl: 0,
         weight: w.weight,
+        confidence: 1,
       });
     }
   }
@@ -65,12 +113,14 @@ export class StrategyEngine {
     );
 
     const settled = await Promise.allSettled(
-      this.strategies.map((s) =>
-        Promise.resolve(s.evaluate(this.symbol, data)).then((signal) => ({
-          strategy: s.name,
-          signal,
-        })),
-      ),
+      this.strategies
+        .filter((s) => this.enabled.has(s.name))
+        .map((s) =>
+          Promise.resolve(s.evaluate(this.symbol, data)).then((signal) => ({
+            strategy: s.name,
+            signal,
+          })),
+        ),
     );
     const results = settled
       .filter(
@@ -80,7 +130,8 @@ export class StrategyEngine {
       .map((r) => r.value);
     for (const r of settled) {
       if (r.status === 'rejected') {
-        logger.error('Strategy evaluation failed', { error: (r.reason as Error).message });
+        const message = r.reason instanceof Error ? r.reason.message : String(r.reason);
+        logger.error('Strategy evaluation failed', { error: message });
       }
     }
 
@@ -107,15 +158,15 @@ export class StrategyEngine {
     let buyScore = 0;
     let sellScore = 0;
     let totalWeight = 0;
-    let holdWeight = 0;
 
     for (const { strategy, signal } of results) {
       const baseWeight = this.weightMap.get(strategy) ?? 1;
-      const weight = this.brain.getAdaptiveWeight(strategy, baseWeight, regime.regime);
+      const adaptive = this.brain.getAdaptiveWeight(strategy, baseWeight, regime.regime);
+      const perfConfidence = this.strategyPerformances.get(strategy)?.confidence ?? 1;
+      const weight = +(adaptive * perfConfidence).toFixed(4);
       totalWeight += weight;
 
       if (!signal || signal.type === 'HOLD') {
-        holdWeight += weight;
         votes.push({ strategy, weight, signal, score: 0 });
         if (signal) {
           const reason = signal.reason || `confidence ${(signal.confidence * 100).toFixed(0)}%`;
@@ -148,9 +199,12 @@ export class StrategyEngine {
     }
 
     const threshold = this.config.consensusThreshold;
-    const votingWeight = totalWeight - holdWeight;
-    const normalizedBuy = votingWeight > 0 ? buyScore / votingWeight : 0;
-    const normalizedSell = votingWeight > 0 ? sellScore / votingWeight : 0;
+    // Directional share: BUY (or SELL) weight as a fraction of the *directional*
+    // total, not of all voting weight. Using totalWeight would double-count the
+    // opposing side and suppress legitimate majority signals.
+    const directionalWeight = buyScore + sellScore;
+    const normalizedBuy = directionalWeight > 0 ? buyScore / directionalWeight : 0;
+    const normalizedSell = directionalWeight > 0 ? sellScore / directionalWeight : 0;
 
     let finalSignal: TradeSignal | null = null;
 
@@ -255,29 +309,89 @@ export class StrategyEngine {
     if (this.tradeResults.length > 200) this.tradeResults = this.tradeResults.slice(-200);
 
     const isProfitable = result.pnl > 0;
+    const isBreakeven = result.pnl === 0;
+
     for (const s of result.contributingStrategies) {
       const perf = this.strategyPerformances.get(s);
       if (!perf) continue;
 
       perf.trades++;
       if (isProfitable) perf.wins++;
-      else perf.losses++;
+      else if (!isBreakeven) perf.losses++;
       perf.totalPnl += result.pnl;
       perf.winRate = perf.trades > 0 ? perf.wins / perf.trades : 0;
       perf.avgPnl = perf.trades > 0 ? perf.totalPnl / perf.trades : 0;
 
-      if (this.config.adaptiveWeightsEnabled && perf.trades >= 3) {
-        const newWeight = Math.max(0.1, Math.min(2.0, perf.winRate * 2));
-        perf.weight = +newWeight.toFixed(2);
+      // AI confidence reinforcement: reward successful patterns, penalize losing ones.
+      if (this.config.adaptiveWeightsEnabled) {
+        const before = perf.confidence;
+        if (isProfitable) {
+          // Increase confidence only for patterns that actually made money.
+          perf.confidence = +Math.min(
+            1.5,
+            perf.confidence + 0.05 + Math.min(result.pnlPercent, 0.01) * 2,
+          ).toFixed(3);
+        } else if (!isBreakeven) {
+          // Reduce confidence for losing patterns (false signals).
+          perf.confidence = +Math.max(0.3, perf.confidence - 0.1).toFixed(3);
+        }
+        perf.weight = +Math.min(2.0, Math.max(0.1, perf.confidence)).toFixed(2);
         this.weightMap.set(s, perf.weight);
+        if (perf.confidence !== before) {
+          ReasoningFeed.getInstance().push(
+            'BRAIN',
+            `${isProfitable ? '📈' : '📉'} AI confidence for ${s}: ${before.toFixed(2)} → ${perf.confidence.toFixed(2)} (${isProfitable ? 'win' : 'loss'})`,
+            this.symbol,
+          );
+        }
       }
     }
 
+    const analysis = this.analyzeMistake(result, isProfitable, isBreakeven);
     ReasoningFeed.getInstance().push(
       'EXECUTION',
       `📊 Trade closed: ${result.side} ${result.positionSize} ${result.symbol} — PnL: ${result.pnl >= 0 ? '+' : ''}${result.pnl.toFixed(2)} USDT (${(result.pnlPercent * 100).toFixed(2)}%), reason: ${result.exitReason}`,
       result.symbol,
     );
+    ReasoningFeed.getInstance().push('BRAIN', `🧠 ${analysis}`, result.symbol);
+  }
+
+  /**
+   * Analyzes a closed trade to detect false signals / mistakes and produce a
+   * human-readable lesson the AI engine uses for continuous improvement.
+   */
+  private analyzeMistake(result: TradeResult, isProfitable: boolean, isBreakeven: boolean): string {
+    if (result.contributingStrategies.length === 0) {
+      return 'Lesson: trade closed with no contributing strategies recorded (entry context missing).';
+    }
+
+    if (isProfitable) {
+      return `Lesson: WIN — regime ${result.marketRegime}, vol ${(result.volatility * 100).toFixed(1)}%, trend ${result.trend}, vol×${result.volume.toFixed(2)}. Confidence ${(result.confidence * 100).toFixed(0)}%. Reinforcing ${result.contributingStrategies.join(', ')}.`;
+    }
+
+    if (isBreakeven) {
+      return `Lesson: BREAKEVEN — no edge captured. Review ${result.contributingStrategies.join(', ')} entry timing.`;
+    }
+
+    const regimeMismatch =
+      (result.marketRegime === 'ranging' && result.trend !== 'neutral') ||
+      (result.marketRegime === 'trending_up' && result.side === 'SELL') ||
+      (result.marketRegime === 'trending_down' && result.side === 'BUY');
+
+    const parts: string[] = [
+      `Lesson: LOSS — regime ${result.marketRegime}, vol ${(result.volatility * 100).toFixed(1)}%, trend ${result.trend}, vol×${result.volume.toFixed(2)}.`,
+    ];
+    if (result.exitReason === 'stop_loss') {
+      parts.push('Stopped out: SL too tight or trend reversed — widen filter in volatile regimes.');
+    }
+    if (regimeMismatch) {
+      parts.push('Possible false signal: strategy voted against the dominant regime.');
+    }
+    if (result.volume > 3) {
+      parts.push('High volume at entry suggests possible exhaustion / manipulation.');
+    }
+    parts.push(`Penalizing confidence of ${result.contributingStrategies.join(', ')}.`);
+    return parts.join(' ');
   }
 
   getTradeResults(): TradeResult[] {

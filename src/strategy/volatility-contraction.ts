@@ -1,6 +1,6 @@
 import { type IStrategy, type TradeSignal } from './types';
 import { type SanitizedData } from '../data/types';
-import { atr, stddev } from './indicators';
+import { atr, sma, stddev } from './indicators';
 
 export class VolatilityContractionStrategy implements IStrategy {
   readonly name = 'volatility_contraction';
@@ -38,7 +38,8 @@ export class VolatilityContractionStrategy implements IStrategy {
 
     if (stdExpanding) {
       const currentClose = closes[closes.length - 1];
-      const sma10 = closes.slice(-10).reduce((s, v) => s + v, 0) / 10;
+      const sma10Arr = sma(closes, 10);
+      const sma10 = sma10Arr.length > 0 ? sma10Arr[sma10Arr.length - 1] : currentClose;
       if (currentClose > sma10) {
         return {
           type: 'BUY',

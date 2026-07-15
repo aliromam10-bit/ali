@@ -1,7 +1,5 @@
 import { type FeedMessage, type FeedCategory } from './types';
 
-type Listener = (msg: FeedMessage) => void;
-
 export class ReasoningFeed {
   private static instance: ReasoningFeed;
   private messages: FeedMessage[] = [];
@@ -32,5 +30,13 @@ export class ReasoningFeed {
 
   getMessages(): FeedMessage[] {
     return [...this.messages];
+  }
+
+  /** Most recent messages, optionally filtered by category (newest last). */
+  recent(category?: FeedCategory, limit = 50): FeedMessage[] {
+    const filtered = category
+      ? this.messages.filter((m) => m.category === category)
+      : this.messages;
+    return filtered.slice(-limit);
   }
 }

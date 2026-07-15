@@ -13,9 +13,17 @@ export interface AppConfig {
   };
 }
 
+export const MAX_LEVERAGE = 5;
+
 export function loadConfig(): AppConfig {
   const env = getEnvConfig();
-  const leverage = Math.max(1, Number(process.env.BYBIT_LEVERAGE ?? '5'));
+  // Trading safety: leverage is hard-capped between 1x and MAX_LEVERAGE (5x).
+  // A misconfigured BYBIT_LEVERAGE above 5x is clamped down — never exceeded.
+  const rawLeverage = Number(process.env.BYBIT_LEVERAGE ?? '5');
+  const leverage = Math.min(
+    MAX_LEVERAGE,
+    Math.max(1, Number.isFinite(rawLeverage) ? rawLeverage : 5),
+  );
   return {
     bybit: {
       apiKey: process.env.BYBIT_API_KEY ?? '',
