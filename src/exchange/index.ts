@@ -92,7 +92,13 @@ export class BybitConnector {
   }
 
   async init(symbol: string): Promise<{ ok: boolean; message: string }> {
-    await this.exchange.loadMarkets();
+    try {
+      await this.exchange.loadMarkets();
+    } catch (err: any) {
+      const msg = `Failed to load markets — ${err?.message ?? err}`;
+      logger.error(msg);
+      return { ok: false, message: msg };
+    }
     const leverage = this.config.bybit.leverage;
 
     // Use the perpetual symbol (BTC/USDT:USDT) for setLeverage

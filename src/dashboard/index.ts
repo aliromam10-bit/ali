@@ -272,6 +272,10 @@ export class DashboardServer {
     this.systemData.apiConnected = true;
     this.systemData.botStatus = 'running';
   }
+  markReconnecting(): void {
+    this.systemData.apiConnected = false;
+    this.systemData.botStatus = 'reconnecting';
+  }
   setOpenPositions(positions: TradeRecord[]): void {
     this.openPositions = positions;
   }

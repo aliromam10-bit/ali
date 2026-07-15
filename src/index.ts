@@ -416,7 +416,12 @@ async function main() {
     );
   });
 
-  // --- Startup connection & leverage sequence ---
+  // --- Startup connection & leverage sequence ---------------------------------
+  // Resilient by design: a transient/unreachable Bybit (geo-blocked demo API,
+  // network outage, rate-limit) must NEVER crash the process. The dashboard
+  // stays up and a background loop retries the connection until Bybit is reachable.
+  let stopped = false;
+  let connectRetry: ReturnType<typeof setInterval> | null = null;
   const startupLog: string[] = [];
   startupLog.push(`API key: ${config.bybit.apiKey ? '✓ loaded' : '✗ MISSING'}`);
   startupLog.push(`API secret: ${config.bybit.apiSecret ? '✓ loaded' : '✗ MISSING'}`);
@@ -425,80 +430,114 @@ async function main() {
     hasSecret: !!config.bybit.apiSecret,
   });
 
-  const conn = await connector.testConnection();
-  if (conn.ok) {
-    conn.message.split('\n').forEach((l) => startupLog.push(l));
-    logger.info('Connection OK', { details: conn.message });
-  } else {
-    startupLog.push(`✗ ${conn.message}`);
-    logger.error('Connection failed', { message: conn.message });
-    ReasoningFeed.getInstance().push('SYSTEM', `❌ ${conn.message}`, 'BTC/USDT:USDT');
-  }
-
-  const leverageResult = await connector.init('BTC/USDT');
-  if (leverageResult.ok) {
-    startupLog.push(`✓ ${leverageResult.message}`);
-  } else {
-    startupLog.push(`✗ ${leverageResult.message}`);
-  }
-
-  // Auto-cancel any stale resting orders from a previous session before trading.
-  if (conn.ok) {
+  async function runStartupConnect(): Promise<boolean> {
+    startupLog.length = 0;
+    startupLog.push(`API key: ${config.bybit.apiKey ? '✓ loaded' : '✗ MISSING'}`);
+    startupLog.push(`API secret: ${config.bybit.apiSecret ? '✓ loaded' : '✗ MISSING'}`);
     try {
-      const cancelled = await riskManager.autoCancelStaleOrders('BTC/USDT:USDT');
-      if (cancelled > 0) {
-        startupLog.push(`✓ Cancelled ${cancelled} stale order(s)`);
-        logger.info('Startup: stale orders cancelled', { count: cancelled });
+      const conn = await connector.testConnection();
+      if (!conn.ok) {
+        logger.warn('Startup connection check failed — retrying in background', {
+          message: conn.message,
+        });
+        return false;
       }
+      conn.message.split('\n').forEach((l) => startupLog.push(l));
+      logger.info('Connection OK', { details: conn.message });
+
+      const leverageResult = await connector.init('BTC/USDT');
+      if (!leverageResult.ok) {
+        logger.warn('Leverage init failed — retrying in background', {
+          message: leverageResult.message,
+        });
+        return false;
+      }
+      startupLog.push(`✓ ${leverageResult.message}`);
+
+      // Auto-cancel any stale resting orders from a previous session before trading.
+      try {
+        const cancelled = await riskManager.autoCancelStaleOrders('BTC/USDT:USDT');
+        if (cancelled > 0) {
+          startupLog.push(`✓ Cancelled ${cancelled} stale order(s)`);
+          logger.info('Startup: stale orders cancelled', { count: cancelled });
+        }
+      } catch (err) {
+        logger.warn('Startup stale-order cancellation skipped', {
+          error: (err as Error).message,
+        });
+      }
+
+      // Reconcile any positions left open on the exchange from a previous session
+      // so the bot does not open a duplicate for a symbol it already holds.
+      try {
+        const openPositions = await connector.fetchOpenPositions('BTC/USDT:USDT');
+        if (openPositions.length > 0) {
+          const synced = riskManager.syncOpenPositions(
+            openPositions.map((p) => ({
+              symbol: p.symbol,
+              side: p.side,
+              entryPrice: p.entryPrice,
+              positionSize: p.size,
+            })),
+          );
+          for (const p of openPositions) {
+            tradeGuard.markSyncedPosition(p.symbol, p.side);
+          }
+          if (synced > 0) {
+            startupLog.push(`✓ Synced ${synced} open position(s) from previous session`);
+            dashboard.setOpenPositions(riskManager.getOpenPositions());
+            dashboard.setDailyPnl(riskManager.getDailyPnl());
+            logger.info('Startup position sync complete', { count: synced });
+          }
+        }
+      } catch (err) {
+        logger.warn('Startup position sync skipped', { error: (err as Error).message });
+      }
+
+      return true;
     } catch (err) {
-      logger.warn('Startup stale-order cancellation skipped', { error: (err as Error).message });
+      logger.warn('Startup connect error — retrying in background', {
+        error: (err as Error).message,
+      });
+      return false;
     }
   }
 
-  // Reconcile any positions left open on the exchange from a previous session so
-  // the bot does not open a duplicate for a symbol it already holds.
-  if (conn.ok) {
-    try {
-      const openPositions = await connector.fetchOpenPositions('BTC/USDT:USDT');
-      if (openPositions.length > 0) {
-        const synced = riskManager.syncOpenPositions(
-          openPositions.map((p) => ({
-            symbol: p.symbol,
-            side: p.side,
-            entryPrice: p.entryPrice,
-            positionSize: p.size,
-          })),
-        );
-        for (const p of openPositions) {
-          tradeGuard.markSyncedPosition(p.symbol, p.side);
-        }
-        if (synced > 0) {
-          startupLog.push(`✓ Synced ${synced} open position(s) from previous session`);
-          dashboard.setOpenPositions(riskManager.getOpenPositions());
-          dashboard.setDailyPnl(riskManager.getDailyPnl());
-          logger.info('Startup position sync complete', { count: synced });
-        }
-      }
-    } catch (err) {
-      logger.warn('Startup position sync skipped', { error: (err as Error).message });
-    }
-  }
-
-  if (conn.ok && leverageResult.ok) {
+  const startupOk = await runStartupConnect();
+  if (startupOk) {
     dashboard.markConnected();
     ReasoningFeed.getInstance().push('SYSTEM', `✅ Bot ready — all checks passed`, 'BTC/USDT:USDT');
     logger.info('Startup complete — bot ready', { checks: startupLog });
-  } else if (!conn.ok) {
+  } else {
+    dashboard.markReconnecting();
     ReasoningFeed.getInstance().push(
       'SYSTEM',
-      `❌ Cannot connect to Bybit — verify API key/secret and permissions in .env, then restart`,
+      `🔄 Bybit unreachable — dashboard running, retrying connection in background`,
       'BTC/USDT:USDT',
     );
-    logger.error('Bot cannot start — connection failed');
+    logger.warn('Startup incomplete — bot will keep retrying connection in background');
+
+    connectRetry = setInterval(async () => {
+      if (stopped || !connectRetry) {
+        if (connectRetry) clearInterval(connectRetry);
+        return;
+      }
+      const ok = await runStartupConnect();
+      if (ok) {
+        if (connectRetry) clearInterval(connectRetry);
+        connectRetry = null;
+        dashboard.markConnected();
+        ReasoningFeed.getInstance().push(
+          'SYSTEM',
+          `✅ Bot ready — reconnected to Bybit`,
+          'BTC/USDT:USDT',
+        );
+        logger.info('Reconnected — bot ready');
+      }
+    }, 30_000);
   }
 
   let polling = false;
-  let stopped = false;
   let pollTimer: ReturnType<typeof setTimeout> | null = null;
 
   async function pollCycle(): Promise<void> {
@@ -676,6 +715,7 @@ async function main() {
     stopped = true;
     logger.info(`Shutdown initiated (${signal})`, { mode: config.bybit.demo ? 'DEMO' : 'LIVE' });
     if (pollTimer) clearTimeout(pollTimer);
+    if (connectRetry) clearInterval(connectRetry);
     clearInterval(staleCheckInterval);
     try {
       dashboard.stop();
