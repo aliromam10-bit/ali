@@ -18,18 +18,27 @@ export class TelegramNotifier {
   async send(message: string): Promise<void> {
     if (!this.enabled) return;
     const url = `https://api.telegram.org/bot${this.botToken}/sendMessage`;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 10000);
     try {
       const res = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ chat_id: this.chatId, text: message, parse_mode: 'HTML' }),
+        signal: controller.signal,
       });
+      clearTimeout(timeout);
       if (!res.ok) {
         const text = await res.text().catch(() => '');
         logger.warn('Telegram send failed', { status: res.status, text });
       }
     } catch (err) {
-      logger.warn('Telegram send error', { error: (err as Error).message });
+      clearTimeout(timeout);
+      if ((err as Error).name === 'AbortError') {
+        logger.warn('Telegram send timed out after 10s');
+      } else {
+        logger.warn('Telegram send error', { error: (err as Error).message });
+      }
     }
   }
 

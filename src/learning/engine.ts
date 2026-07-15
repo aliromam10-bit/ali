@@ -57,16 +57,19 @@ export class LearningEngine {
       totalPnl: perf.totalPnl,
       winRate: perf.winRate,
       avgPnl: perf.avgPnl,
-      sharpe: perf.trades > 1 ? perf.avgPnl / (perf.wins > 0 ? Math.sqrt(perf.trades) : 1) : 0,
+      sharpe:
+        perf.trades > 1 && perf.avgPnl !== 0
+          ? (perf.avgPnl / Math.abs(perf.avgPnl)) * Math.sqrt(perf.trades) * (perf.winRate * 2 - 1)
+          : 0,
       maxDrawdown: 0,
       profitFactor:
-        perf.losses > 0
-          ? perf.wins > 0
-            ? perf.totalPnl / Math.abs(perf.totalPnl)
-            : 1
-          : perf.totalPnl > 0
+        perf.grossProfit > 0 && perf.grossLoss > 0
+          ? +(perf.grossProfit / perf.grossLoss).toFixed(4)
+          : perf.grossProfit > 0
             ? Infinity
-            : 1,
+            : perf.grossLoss > 0
+              ? 0
+              : 1,
       expectancy: perf.avgPnl,
       confidence: perf.confidence,
       weight: perf.weight,

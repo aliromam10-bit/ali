@@ -79,6 +79,8 @@ export interface StrategyPerformance {
   wins: number;
   losses: number;
   totalPnl: number;
+  grossProfit: number;
+  grossLoss: number;
   winRate: number;
   avgPnl: number;
   weight: number;

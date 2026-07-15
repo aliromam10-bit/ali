@@ -66,7 +66,7 @@ export class RiskManager {
 
   constructor(connector: BybitConnector, config: RiskConfig = defaultRiskConfig) {
     this.connector = connector;
-    this.config = config;
+    this.config = { ...config };
     this.feed = ReasoningFeed.getInstance();
   }
 
@@ -116,10 +116,8 @@ export class RiskManager {
 
     const stopLoss = this.computeStopLoss(signal.type, entryPrice);
     const takeProfit = computeTakeProfitPrice(signal.type, entryPrice, stopLoss);
-    // Requirement: risk is 2% of the TOTAL account balance per trade (not just
-    // the allocated slice). Position size is derived from that risk budget.
-    const riskAmount = balance * this.config.maxRiskPerTrade;
-    const positionSize = this.computePositionSize(balance, entryPrice, stopLoss);
+    const riskAmount = allocated * this.config.maxRiskPerTrade;
+    const positionSize = this.computePositionSize(allocated, entryPrice, stopLoss);
 
     if (positionSize <= 0) {
       const reason = 'position size is zero or negative';
@@ -214,7 +212,7 @@ export class RiskManager {
     });
   }
 
-  closePosition(symbol: string, realizedPnl: number): void {
+  closePosition(symbol: string, realizedPnl: number, exitReason?: string): void {
     const idx = this.openPositions.findIndex((p) => p.symbol === symbol);
     if (idx === -1) return;
 
@@ -229,7 +227,7 @@ export class RiskManager {
       entryPrice: removed.entryPrice,
       positionSize: removed.positionSize,
       pnl: realizedPnl,
-      exitReason: realizedPnl >= 0 ? 'take_profit' : 'stop_loss',
+      exitReason: exitReason ?? (realizedPnl >= 0 ? 'take_profit' : 'stop_loss'),
     });
   }
 

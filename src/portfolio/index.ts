@@ -34,10 +34,27 @@ export class PortfolioManager {
   private feed: ReasoningFeed;
   private tickers: Map<string, number> = new Map();
   private updateCallbacks: Array<(state: PortfolioState) => void> = [];
+  private weekStart = Date.now();
+  private monthStart = Date.now();
+  private weeklyPnlAccum = 0;
+  private monthlyPnlAccum = 0;
 
   constructor(riskManager: RiskManager) {
     this.riskManager = riskManager;
     this.feed = ReasoningFeed.getInstance();
+  }
+
+  recordPnl(pnl: number): void {
+    this.weeklyPnlAccum += pnl;
+    this.monthlyPnlAccum += pnl;
+    if (Date.now() - this.weekStart > 7 * 24 * 60 * 60 * 1000) {
+      this.weeklyPnlAccum = pnl;
+      this.weekStart = Date.now();
+    }
+    if (Date.now() - this.monthStart > 30 * 24 * 60 * 60 * 1000) {
+      this.monthlyPnlAccum = pnl;
+      this.monthStart = Date.now();
+    }
   }
 
   onUpdate(cb: (state: PortfolioState) => void): void {
@@ -105,8 +122,8 @@ export class PortfolioManager {
       availableMargin: allocatedCapital - usedMargin,
       totalRisk,
       dailyPnl,
-      weeklyPnl: dailyPnl,
-      monthlyPnl: dailyPnl,
+      weeklyPnl: this.weeklyPnlAccum,
+      monthlyPnl: this.monthlyPnlAccum,
       openPositionCount: totalPositions,
       maxOpenPositions: config.maxOpenPositions,
       positions: positionDetails,
@@ -125,7 +142,7 @@ export class PortfolioManager {
       for (let j = i + 1; j < symbols.length; j++) {
         const baseI = symbols[i].replace('/USDT:USDT', '').replace('USDT', '');
         const baseJ = symbols[j].replace('/USDT:USDT', '').replace('USDT', '');
-        if (baseI === baseJ || baseI.includes(baseJ) || baseJ.includes(baseI)) {
+        if (baseI === baseJ) {
           correlated++;
         }
       }

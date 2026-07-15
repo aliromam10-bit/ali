@@ -57,6 +57,8 @@ export class StrategyEngine {
         wins: 0,
         losses: 0,
         totalPnl: 0,
+        grossProfit: 0,
+        grossLoss: 0,
         winRate: 0,
         avgPnl: 0,
         weight: 1,
@@ -87,6 +89,8 @@ export class StrategyEngine {
         wins: 0,
         losses: 0,
         totalPnl: 0,
+        grossProfit: 0,
+        grossLoss: 0,
         winRate: 0,
         avgPnl: 0,
         weight: w.weight,
@@ -320,6 +324,8 @@ export class StrategyEngine {
       if (isProfitable) perf.wins++;
       else if (!isBreakeven) perf.losses++;
       perf.totalPnl += result.pnl;
+      if (result.pnl > 0) perf.grossProfit += result.pnl;
+      else if (result.pnl < 0) perf.grossLoss += Math.abs(result.pnl);
       perf.winRate = perf.trades > 0 ? perf.wins / perf.trades : 0;
       perf.avgPnl = perf.trades > 0 ? perf.totalPnl / perf.trades : 0;
 

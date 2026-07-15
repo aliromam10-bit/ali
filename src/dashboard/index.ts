@@ -181,6 +181,8 @@ export class DashboardServer {
     port = Number(process.env.PORT) || 3000,
     guard: TradeGuard = new TradeGuard(),
     private saveSettingsFn: (s: AppSettings) => void = persistSettings,
+    privateKey?: string,
+    privateSecret?: string,
   ) {
     this.connector = connector;
     this.riskManager = riskManager;
@@ -189,8 +191,8 @@ export class DashboardServer {
     this.port = port;
 
     this.realtime = new BybitRealtime(
-      process.env.BYBIT_API_KEY ?? '',
-      process.env.BYBIT_API_SECRET ?? '',
+      privateKey ?? process.env.BYBIT_API_KEY ?? '',
+      privateSecret ?? process.env.BYBIT_API_SECRET ?? '',
       envConfig,
     );
 

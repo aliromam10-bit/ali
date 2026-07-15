@@ -186,6 +186,8 @@ async function main() {
     Number(process.env.PORT) || 3000,
     tradeGuard,
     saveSettings,
+    config.bybit.apiKey,
+    config.bybit.apiSecret,
   );
 
   ReasoningFeed.getInstance().push(
@@ -288,6 +290,7 @@ async function main() {
     const exitReason = hit.stopOrderType === 'StopLoss' ? 'stop_loss' : 'take_profit';
     riskManager.closePosition(match.symbol, rawPnl);
     tradeGuard.closePosition(match.symbol);
+    portfolio.recordPnl(rawPnl);
     positionMonitor.forget(match.symbol);
     dashboard.setOpenPositions(riskManager.getOpenPositions());
     dashboard.setDailyPnl(riskManager.getDailyPnl());
@@ -397,6 +400,15 @@ async function main() {
     };
     engine.recordTradeResult(tradeResult);
     alphaPulse.recordLiveTrade(tradeResult);
+    const leadStrategy = tradeResult.contributingStrategies[0] || 'unknown';
+    learningEngine.recordTradeResult({
+      strategy: leadStrategy,
+      pnl: tradeResult.pnl,
+      side: tradeResult.side,
+      exitReason: tradeResult.exitReason,
+      marketRegime: tradeResult.marketRegime,
+      confidence: tradeResult.confidence,
+    });
     appendTrade(tradeResult);
     lastTradeTimestamp = Date.now();
   }
@@ -677,7 +689,6 @@ async function main() {
         tradingConfig.demoTrainingTradeTimeoutMs > 0 &&
         Date.now() - lastTradeTimestamp > tradingConfig.demoTrainingTradeTimeoutMs
       ) {
-        lastTradeTimestamp = Date.now();
         const trainingSide = Math.random() > 0.5 ? 'BUY' : 'SELL';
         try {
           await executor.manualMarketOrder(
@@ -685,7 +696,10 @@ async function main() {
             trainingSide,
             tradingConfig.demoTrainingTradeSize,
           );
-        } catch {}
+          lastTradeTimestamp = Date.now();
+        } catch (e) {
+          logger.warn('Demo training trade failed', { error: (e as Error).message });
+        }
       }
     } catch (err) {
       const msg = (err as Error).message;

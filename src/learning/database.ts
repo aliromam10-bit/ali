@@ -88,20 +88,21 @@ export class PerformanceDatabase {
 
   getAllStrategyStats(): Map<
     string,
-    { currentWeight: number; winRate: number; avgPnl: number; trades: number }
+    { currentWeight: number; winRate: number; avgPnl: number; trades: number; timestamp: number }
   > {
     const stats = new Map<
       string,
-      { currentWeight: number; winRate: number; avgPnl: number; trades: number }
+      { currentWeight: number; winRate: number; avgPnl: number; trades: number; timestamp: number }
     >();
     for (const r of this.records) {
       const existing = stats.get(r.strategy);
-      if (!existing || r.timestamp > existing.trades) {
+      if (!existing || r.timestamp > existing.timestamp) {
         stats.set(r.strategy, {
           currentWeight: r.weight,
           winRate: r.winRate,
           avgPnl: r.avgPnl,
           trades: r.trades,
+          timestamp: r.timestamp,
         });
       }
     }

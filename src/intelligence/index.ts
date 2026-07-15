@@ -87,7 +87,12 @@ export class MarketIntelligence {
 
   private async fetchFearGreedIndex(): Promise<{ index: number; label: string }> {
     try {
-      const res = await fetch('https://api.alternative.me/fng/?limit=1&format=json');
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 8000);
+      const res = await fetch('https://api.alternative.me/fng/?limit=1&format=json', {
+        signal: controller.signal,
+      });
+      clearTimeout(timeout);
       if (res.ok) {
         const data = (await res.json()) as any;
         const item = data?.data?.[0];
@@ -106,24 +111,31 @@ export class MarketIntelligence {
     const now = Date.now();
 
     try {
-      const res = await fetch(
-        'https://cryptopanic.com/api/v1/posts/?auth_token=&kind=news&limit=5',
-      );
-      if (res.ok) {
-        const data = (await res.json()) as any;
-        const results = data?.results ?? [];
-        const positive = results.filter(
-          (r: any) => (r.votes?.positive ?? 0) > (r.votes?.negative ?? 0),
-        ).length;
-        const total = results.length || 1;
-        sentiments.push({
-          source: 'CryptoPanic',
-          score: (positive / total) * 100,
-          label: positive > total / 2 ? 'Bullish' : 'Bearish',
-          timestamp: now,
-        });
+      const token = process.env.CRYPTONEURAL_API_TOKEN || process.env.CRYPTOPANIC_API_TOKEN || '';
+      if (token) {
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 8000);
+        const res = await fetch(
+          `https://cryptopanic.com/api/v1/posts/?auth_token=${token}&kind=news&limit=5`,
+          { signal: controller.signal },
+        );
+        clearTimeout(timeout);
+        if (res.ok) {
+          const data = (await res.json()) as any;
+          const results = data?.results ?? [];
+          const positive = results.filter(
+            (r: any) => (r.votes?.positive ?? 0) > (r.votes?.negative ?? 0),
+          ).length;
+          const total = results.length || 1;
+          sentiments.push({
+            source: 'CryptoPanic',
+            score: (positive / total) * 100,
+            label: positive > total / 2 ? 'Bullish' : 'Bearish',
+            timestamp: now,
+          });
+        }
       }
-    } catch {}
+    } catch {} // network errors are non-fatal
 
     return sentiments;
   }
