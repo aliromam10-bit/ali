@@ -561,34 +561,50 @@ export class OrderExecutor {
       return { slPlaced: false, tpPlaced: false, error: 'invalid SL/TP or amount' };
     }
 
-    const result = await this.connector.setTradingStop(
-      signal.symbol,
-      signal.stopLoss,
-      signal.takeProfit,
-      signal.type as 'BUY' | 'SELL',
-    );
-
-    if (result.ok) {
-      logger.info('Protective orders placed', {
-        symbol: signal.symbol,
-        stopLoss: signal.stopLoss,
-        takeProfit: signal.takeProfit,
-      });
-      this.feed.push(
-        'EXECUTION',
-        `🛡️ SL $${signal.stopLoss.toFixed(2)} / TP $${signal.takeProfit.toFixed(2)} placed on ${signal.symbol}`,
+    // Protective SL/TP are placed via Bybit's position trading-stop API
+    // (tpslMode: 'Full', Market order type). This mechanism is inherently
+    // reduce-only and close-on-trigger — it can only ever reduce/close the
+    // open position and fires its market close when the trigger price is hit.
+    const maxAttempts = 3;
+    let lastError = '';
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      const result = await this.connector.setTradingStop(
         signal.symbol,
+        signal.stopLoss,
+        signal.takeProfit,
+        signal.type as 'BUY' | 'SELL',
       );
-      return { slPlaced: true, tpPlaced: true };
+
+      if (result.ok) {
+        logger.info('Protective orders placed', {
+          symbol: signal.symbol,
+          stopLoss: signal.stopLoss,
+          takeProfit: signal.takeProfit,
+        });
+        this.feed.push(
+          'EXECUTION',
+          `🛡️ SL $${signal.stopLoss.toFixed(2)} / TP $${signal.takeProfit.toFixed(2)} placed on ${signal.symbol}`,
+          signal.symbol,
+        );
+        return { slPlaced: true, tpPlaced: true };
+      }
+
+      lastError = result.message;
+      logger.warn('Protective order placement failed, retrying', {
+        attempt,
+        maxAttempts,
+        error: lastError,
+      });
+      if (attempt < maxAttempts) await sleep(this.config.fillConfirmIntervalMs);
     }
 
-    logger.error('Failed to place protective orders', { error: result.message });
+    logger.error('Failed to place protective orders', { error: lastError });
     this.feed.push(
       'EXECUTION',
-      `❌ Failed to place SL/TP on ${signal.symbol}: ${result.message}`,
+      `❌ Failed to place SL/TP on ${signal.symbol}: ${lastError}`,
       signal.symbol,
     );
-    return { slPlaced: false, tpPlaced: false, error: result.message };
+    return { slPlaced: false, tpPlaced: false, error: lastError };
   }
 
   private async checkSpread(symbol: string): Promise<SpreadInfo | null> {

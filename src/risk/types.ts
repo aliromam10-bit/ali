@@ -24,22 +24,35 @@ export interface RiskConfig {
   haltUntilNextUtcDay: boolean;
   /** Orders open longer than this (ms) are considered stale and auto-cancelled. */
   staleOrderMaxAgeMs: number;
+  /** Hard cap on the number of entries (new positions) allowed per UTC day. */
+  maxTradesPerDay: number;
+  /** Hard cap on the number of losing trades allowed per UTC day (revenge guard). */
+  maxLosingTradesPerDay: number;
 }
 
+// Production defaults per the trading plan:
+//  - Fixed 5x leverage (never exceeded; engine also hard-caps at MAX_LEVERAGE=5).
+//  - Risk 2% of TOTAL account balance per trade.
+//  - Trade only when confidence >= 85%.
+//  - Stop after 3 losing trades/day and after 5% daily loss.
+//  - Max 5 trades/day, 3 losing/day, 3 concurrent positions.
+//  - SL/TP forced 1:2 minimum; trailing stop + BE-after-1R handled by position monitor.
 export const defaultRiskConfig: RiskConfig = {
-  maxRiskPerTrade: 0.01,
+  maxRiskPerTrade: 0.02,
   maxDailyLoss: 0.05,
   maxOpenPositions: 3,
   defaultStopLossPercent: 0.02,
-  minConfidence: 0.8,
+  minConfidence: 0.85,
   minPositionSizeUsd: 0.5,
   leverage: 5,
   minRewardRiskRatio: 2,
   maxSpreadPercent: 0.1,
-  capitalAllocationPercent: 10,
+  capitalAllocationPercent: 100,
   haltAfterConsecutiveLosses: 3,
   haltUntilNextUtcDay: true,
   staleOrderMaxAgeMs: 5 * 60 * 1000,
+  maxTradesPerDay: 5,
+  maxLosingTradesPerDay: 3,
 };
 
 export interface RiskEvaluation {

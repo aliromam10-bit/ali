@@ -150,6 +150,7 @@ export class StrategyEngine {
         obv_confirmation: 'OBV Confirm',
         volume_breakout: 'Vol Breakout',
         multi_timeframe: 'Multi-TF',
+        confirmation_engine: '13-Conf',
       };
       return map[s] || s;
     };

@@ -61,6 +61,7 @@ export const defaultTradingConfig: TradingConfig = {
     { name: 'obv_confirmation', weight: 0.7 },
     { name: 'volume_breakout', weight: 0.8 },
     { name: 'multi_timeframe', weight: 0.9 },
+    { name: 'confirmation_engine', weight: 3.0 },
   ],
   consensusThreshold: 0.6,
   manipulationSafetyThreshold: 200,

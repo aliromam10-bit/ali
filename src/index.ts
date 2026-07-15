@@ -31,9 +31,12 @@ import { VolatilityContractionStrategy } from './strategy/volatility-contraction
 import { ObvConfirmationStrategy } from './strategy/obv-confirmation';
 import { VolumeBreakoutStrategy } from './strategy/volume-breakout';
 import { MultiTimeframeConfirmationStrategy } from './strategy/multi-timeframe';
+import { ConfirmationStrategy } from './strategy/confirmations';
 import { RiskManager } from './risk';
 import { OrderExecutor } from './execution';
 import { DashboardServer } from './dashboard';
+import { TelegramNotifier } from './notify/telegram';
+import { PositionMonitor } from './position/monitor';
 import { TradeGuard } from './trade/guard';
 import { AlphaPulse, type AlphaPulseConfig } from './alphapulse/engine';
 import { appendTrade, loadTrades } from './persistence/tradeHistory';
@@ -89,6 +92,9 @@ async function main() {
     saveSettings,
   );
 
+  const telegram = new TelegramNotifier(config.telegram.botToken, config.telegram.chatId);
+  const positionMonitor = new PositionMonitor(connector, riskManager);
+
   const strategies = [
     new EmaCrossoverStrategy(),
     new MacdCrossoverStrategy(),
@@ -103,6 +109,7 @@ async function main() {
     new ObvConfirmationStrategy(),
     new VolumeBreakoutStrategy(),
     new MultiTimeframeConfirmationStrategy(connector, tradingConfig),
+    new ConfirmationStrategy(),
   ];
 
   const engine = new StrategyEngine('BTC/USDT:USDT', strategies, tradingConfig);
@@ -237,6 +244,7 @@ async function main() {
   dashboard.setStrategyEngine(engine);
   dashboard.setAlphaPulse(alphaPulse);
   dashboard.start();
+  positionMonitor.start();
 
   function recordClosedTrade(
     symbol: string,
@@ -314,6 +322,7 @@ async function main() {
     const exitReason = hit.stopOrderType === 'StopLoss' ? 'stop_loss' : 'take_profit';
     riskManager.closePosition(match.symbol, rawPnl);
     tradeGuard.closePosition(match.symbol);
+    positionMonitor.forget(match.symbol);
     dashboard.setOpenPositions(riskManager.getOpenPositions());
     dashboard.setDailyPnl(riskManager.getDailyPnl());
 
@@ -337,6 +346,7 @@ async function main() {
       `${exitReason === 'stop_loss' ? '🛑' : '✅'} Position closed — ${exitReason} (PnL: ${rawPnl.toFixed(2)} USDT)`,
       match.symbol,
     );
+    telegram.positionClosed(match.symbol, match.side, rawPnl, exitReason);
   });
 
   rt.on('position_closed', (evt: { symbol: string }) => {
@@ -353,6 +363,7 @@ async function main() {
     const currentPrice = dashboard.getRealtime().getLatestTicker('BTCUSDT')?.lastPrice ?? 0;
     riskManager.closePosition(match.symbol, 0);
     tradeGuard.closePosition(match.symbol);
+    positionMonitor.forget(match.symbol);
     dashboard.setOpenPositions(riskManager.getOpenPositions());
     dashboard.setDailyPnl(riskManager.getDailyPnl());
 
@@ -375,6 +386,7 @@ async function main() {
       `👤 Position manually closed on ${match.symbol}`,
       match.symbol,
     );
+    telegram.positionClosed(match.symbol, match.side, 0, 'manual_close');
   });
 
   rt.on('liquidation', (evt: { symbol: string; filledAmount?: number }) => {
@@ -392,6 +404,7 @@ async function main() {
     const currentPrice = dashboard.getRealtime().getLatestTicker('BTCUSDT')?.lastPrice ?? 0;
     riskManager.closePosition(match.symbol, 0);
     tradeGuard.closePosition(match.symbol);
+    positionMonitor.forget(match.symbol);
     dashboard.setOpenPositions(riskManager.getOpenPositions());
     dashboard.setDailyPnl(riskManager.getDailyPnl());
 
@@ -414,6 +427,7 @@ async function main() {
       `💀 LIQUIDATION: ${match.symbol} — ${evt.filledAmount} BTC liquidated`,
       match.symbol,
     );
+    telegram.error('LIQUIDATION', `${match.symbol} — ${evt.filledAmount} BTC liquidated`);
   });
 
   // --- Startup connection & leverage sequence ---------------------------------
@@ -573,6 +587,25 @@ async function main() {
       dashboard.setTradeResults(engine.getTradeResults());
 
       if (voteResult.signal) {
+        // Hard gate: never trade unless the 13-confirmation SMC/TA engine
+        // agrees with the consensus direction. It only emits a signal when
+        // >= 11 of 13 confirmations align AND confidence >= 0.85, so its
+        // absence or disagreement blocks the trade entirely.
+        const confVote = voteResult.auditRecord.individualVotes.find(
+          (v) => v.strategy === 'confirmation_engine',
+        );
+        if (!confVote?.signal || confVote.signal.type !== voteResult.signal.type) {
+          logger.info('Trade blocked by confirmation engine gate', {
+            signal: voteResult.signal.type,
+            confirmation: confVote?.signal?.type ?? 'none',
+          });
+          dashboard.pushSignal(voteResult.signal);
+          telegram.signalBlocked(
+            `Confirmation engine gate: consensus ${voteResult.signal.type} but 13-confirmation engine had ${confVote?.signal?.type ?? 'no signal'}`,
+          );
+          return;
+        }
+
         lastContributingStrategies = (voteResult.signal.metadata.contributing as string[]) || [];
         dashboard.pushSignal(voteResult.signal);
 
@@ -643,6 +676,16 @@ async function main() {
               takeProfit: tradeRecord.takeProfit,
               orderId: fillReport.chunks[0]?.orderId,
             });
+
+            telegram.positionOpened(
+              tradeRecord.symbol,
+              tradeRecord.side,
+              tradeRecord.positionSize,
+              tradeRecord.entryPrice,
+              tradeRecord.stopLoss ?? 0,
+              tradeRecord.takeProfit ?? 0,
+              voteResult.signal?.confidence ?? 0,
+            );
           } else {
             ReasoningFeed.getInstance().push(
               'EXECUTION',
@@ -656,6 +699,9 @@ async function main() {
           }
         } else {
           logger.warn('Signal rejected by risk manager', { reason: riskResult.reason });
+          if (riskResult.reason && /daily loss limit/i.test(riskResult.reason)) {
+            telegram.dailyLossLimitHit(riskManager.getDailyPnl());
+          }
         }
       } else {
         logger.info('No consensus signal this cycle');

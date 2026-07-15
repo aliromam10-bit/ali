@@ -211,9 +211,9 @@ describe('SL/TP helpers', () => {
 });
 
 describe('Capital allocation', () => {
-  it('defaults to 10% allocation', () => {
+  it('defaults to full-balance allocation (100%)', () => {
     const rm = new RiskManager(mockConnector(), defaultRiskConfig);
-    expect(rm.getConfig().capitalAllocationPercent).toBe(10);
+    expect(rm.getConfig().capitalAllocationPercent).toBe(100);
   });
 
   it('setCapitalAllocationPercent clamps to 1–100 and rejects out of range', () => {
@@ -224,25 +224,22 @@ describe('Capital allocation', () => {
     expect(rm.getConfig().capitalAllocationPercent).toBe(25);
   });
 
-  it('sizes positions off allocated capital, not the full balance', async () => {
-    const rm = new RiskManager(mockConnector(), { ...defaultRiskConfig, capitalAllocationPercent: 10 });
+  it('risks maxRiskPerTrade of the TOTAL balance per trade', async () => {
+    const rm = new RiskManager(mockConnector(10000), defaultRiskConfig);
     const res = await rm.evaluate(signal({ confidence: 0.95 }), 50000);
     expect(res.approved).toBe(true);
-    const allocated = 10000 * 0.1;
-    const positionValue = res.approvedSignal!.positionSize * 50000;
-    expect(positionValue).toBeLessThanOrEqual(allocated + 1e-6);
-    expect(positionValue).toBeLessThan(10000);
+    const sl = res.approvedSignal!.stopLoss;
+    const riskUsd = res.approvedSignal!.positionSize * (50000 - sl);
+    expect(riskUsd).toBeCloseTo(10000 * 0.02, 1);
   });
 
-  it('higher allocation allows proportionally larger position value', async () => {
-    const low = new RiskManager(mockConnector(), { ...defaultRiskConfig, capitalAllocationPercent: 10 });
-    const high = new RiskManager(mockConnector(), { ...defaultRiskConfig, capitalAllocationPercent: 40 });
+  it('a larger total balance allows a proportionally larger position', async () => {
+    const low = new RiskManager(mockConnector(5000), defaultRiskConfig);
+    const high = new RiskManager(mockConnector(20000), defaultRiskConfig);
     const rLow = await low.evaluate(signal({ confidence: 0.95 }), 50000);
     const rHigh = await high.evaluate(signal({ confidence: 0.95 }), 50000);
     expect(rLow.approved && rHigh.approved).toBe(true);
-    expect(rHigh.approvedSignal!.positionSize * 50000).toBeGreaterThan(
-      rLow.approvedSignal!.positionSize * 50000,
-    );
+    expect(rHigh.approvedSignal!.positionSize).toBeGreaterThan(rLow.approvedSignal!.positionSize);
   });
 
   it('rejects when margin exceeds allocated capital', async () => {

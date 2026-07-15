@@ -26,6 +26,12 @@ export interface RiskStatus {
   dailyPnl: number;
   openPositions: number;
   resumeDay: string | null;
+  tradesToday: number;
+  losingTradesToday: number;
+  maxTradesPerDay: number;
+  maxLosingTradesPerDay: number;
+  leverage: number;
+  maxRiskPerTrade: number;
 }
 
 export interface MarketContext {
@@ -51,6 +57,10 @@ export class RiskManager {
   private consecutiveLosses = 0;
   private halted = false;
   private resumeDay: string | null = null;
+  /** Entries (new positions) taken today — capped by maxTradesPerDay. */
+  private tradesToday = 0;
+  /** Losing trades closed today — capped by maxLosingTradesPerDay (revenge guard). */
+  private losingTradesToday = 0;
   private balanceCache: { value: number; ts: number } | null = null;
   private static readonly BALANCE_TTL_MS = 5_000;
 
@@ -92,6 +102,8 @@ export class RiskManager {
       this.checkMaxOpenPositions(),
       this.checkDailyLoss(allocated),
       this.checkExistingPosition(signal.symbol),
+      this.checkMaxTradesPerDay(),
+      this.checkMaxLosingTradesPerDay(),
     ];
 
     for (const check of checks) {
@@ -104,8 +116,10 @@ export class RiskManager {
 
     const stopLoss = this.computeStopLoss(signal.type, entryPrice);
     const takeProfit = computeTakeProfitPrice(signal.type, entryPrice, stopLoss);
-    const positionSize = this.computePositionSize(allocated, entryPrice, stopLoss);
-    const riskAmount = allocated * this.config.maxRiskPerTrade;
+    // Requirement: risk is 2% of the TOTAL account balance per trade (not just
+    // the allocated slice). Position size is derived from that risk budget.
+    const riskAmount = balance * this.config.maxRiskPerTrade;
+    const positionSize = this.computePositionSize(balance, entryPrice, stopLoss);
 
     if (positionSize <= 0) {
       const reason = 'position size is zero or negative';
@@ -188,6 +202,7 @@ export class RiskManager {
       return;
     }
     this.openPositions.push(record);
+    this.tradesToday += 1;
     logTrade({
       event: 'open',
       symbol: record.symbol,
@@ -387,6 +402,12 @@ export class RiskManager {
       dailyPnl: this.dailyPnl,
       openPositions: this.openPositions.length,
       resumeDay: this.resumeDay,
+      tradesToday: this.tradesToday,
+      losingTradesToday: this.losingTradesToday,
+      maxTradesPerDay: this.config.maxTradesPerDay,
+      maxLosingTradesPerDay: this.config.maxLosingTradesPerDay,
+      leverage: this.config.leverage,
+      maxRiskPerTrade: this.config.maxRiskPerTrade,
     };
   }
 
@@ -408,6 +429,7 @@ export class RiskManager {
     }
 
     this.consecutiveLosses += 1;
+    this.losingTradesToday += 1;
     if (this.consecutiveLosses >= this.config.haltAfterConsecutiveLosses) {
       this.halted = true;
       if (this.config.haltUntilNextUtcDay) {
@@ -460,6 +482,28 @@ export class RiskManager {
       return {
         approved: false,
         reason: `a position already exists for ${symbol} (one position per symbol)`,
+      };
+    }
+    return { approved: true };
+  }
+
+  private checkMaxTradesPerDay(): RiskEvaluation {
+    if (this.tradesToday >= this.config.maxTradesPerDay) {
+      logRiskRejection({ reason: 'max_trades_per_day', signalType: '', symbol: '' });
+      return {
+        approved: false,
+        reason: `daily trade limit of ${this.config.maxTradesPerDay} reached (${this.tradesToday} today)`,
+      };
+    }
+    return { approved: true };
+  }
+
+  private checkMaxLosingTradesPerDay(): RiskEvaluation {
+    if (this.losingTradesToday >= this.config.maxLosingTradesPerDay) {
+      logRiskRejection({ reason: 'max_losing_trades_per_day', signalType: '', symbol: '' });
+      return {
+        approved: false,
+        reason: `daily losing-trade limit of ${this.config.maxLosingTradesPerDay} reached (${this.losingTradesToday} losses today) — revenge trading blocked`,
       };
     }
     return { approved: true };
@@ -542,6 +586,8 @@ export class RiskManager {
     this.consecutiveLosses = 0;
     this.halted = false;
     this.resumeDay = null;
+    this.tradesToday = 0;
+    this.losingTradesToday = 0;
     logger.info('Daily P&L + consecutive-loss counters reset for new trading day', { date: today });
     this.feed.push('RISK', `✅ New UTC day ${today} — trading halt lifted, resuming`);
   }

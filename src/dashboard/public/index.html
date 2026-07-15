@@ -104,6 +104,7 @@ body{
 .stat-value.red{color:var(--accent-red)}
 .stat-value.blue{color:var(--accent-blue)}
 .stat-value.yellow{color:var(--accent-yellow)}
+.stat-value.cyan{color:var(--accent-cyan)}
 .cap-control{margin-top:8px;padding-top:8px;border-top:1px solid var(--border-dim)}
 .cap-row{display:flex;align-items:center;gap:8px;margin-bottom:6px}
 .cap-slider{flex:1;accent-color:var(--accent-green);cursor:pointer}
@@ -251,6 +252,10 @@ body{
         <div class="card-body compact" id="pnlPanel"></div>
       </div>
       <div class="card">
+        <div class="card-header">⚙️ Trading Stats</div>
+        <div class="card-body compact" id="statsPanel"></div>
+      </div>
+      <div class="card">
         <div class="card-header">📋 Positions <span id="posCount" style="font-weight:400;color:var(--text-muted)">0</span></div>
         <div class="card-body compact" id="positionsPanel" style="max-height:160px;overflow-y:auto"></div>
       </div>
@@ -356,6 +361,7 @@ function render(){
   renderTicker(d.market);
   renderBalance(d.balance);
   renderPnl(d.balance);
+  renderStats(d.performance);
   renderPositions(d.positions);
   renderRisk(d.risk);
   renderCapital(d.capital);
@@ -474,6 +480,21 @@ function renderPnl(b){
     <div class="stat-row"><span class="stat-label">Unrealized PnL</span><span class="stat-value ${b.unrealizedPnl >= 0 ? 'green' : 'red'}">${b.unrealizedPnl >= 0 ? '+' : ''}$${fmt2(b.unrealizedPnl)}</span></div>
     <div class="stat-row"><span class="stat-label">Realized PnL</span><span class="stat-value ${b.realizedPnl >= 0 ? 'green' : 'red'}">${b.realizedPnl >= 0 ? '+' : ''}$${fmt2(b.realizedPnl)}</span></div>
     <div class="stat-row"><span class="stat-label">Daily PnL</span><span class="stat-value ${b.dailyPnl >= 0 ? 'green' : 'red'}">${b.dailyPnl >= 0 ? '+' : ''}$${fmt2(b.dailyPnl)}</span></div>
+  `;
+}
+
+function renderStats(p){
+  if(!p) return;
+  const cls = (v) => (v >= 0 ? 'green' : 'red');
+  const sign = (v) => (v >= 0 ? '+' : '');
+  document.getElementById('statsPanel').innerHTML = `
+    <div class="stat-row"><span class="stat-label">Leverage</span><span class="stat-value cyan">${p.currentLeverage}x</span></div>
+    <div class="stat-row"><span class="stat-label">Risk / Trade</span><span class="stat-value yellow">${p.riskPercent}%</span></div>
+    <div class="stat-row"><span class="stat-label">AI Confidence</span><span class="stat-value">${(p.aiConfidence * 100).toFixed(0)}%</span></div>
+    <div class="stat-row"><span class="stat-label">Weekly PnL</span><span class="stat-value ${cls(p.weeklyPnl)}">${sign(p.weeklyPnl)}$${fmt2(p.weeklyPnl)}</span></div>
+    <div class="stat-row"><span class="stat-label">Monthly PnL</span><span class="stat-value ${cls(p.monthlyPnl)}">${sign(p.monthlyPnl)}$${fmt2(p.monthlyPnl)}</span></div>
+    <div class="stat-row"><span class="stat-label">Consecutive Losses</span><span class="stat-value ${p.consecutiveLosses > 0 ? 'red' : ''}">${p.consecutiveLosses}</span></div>
+    <div class="stat-row"><span class="stat-label">Halted</span><span class="stat-value ${p.halted ? 'red' : 'green'}">${p.halted ? 'YES' : 'no'}</span></div>
   `;
 }
 
@@ -628,7 +649,7 @@ function renderTradeHistory(d){
   let html = '';
   if(trades.length > 0){
     html += '<div style="font-size:9px;color:var(--text-muted);margin-bottom:4px;text-transform:uppercase;letter-spacing:0.5px">Closed Trades</div>';
-    html += trades.slice(-10).reverse().map(t => `
+    html += trades.slice(-20).reverse().map(t => `
       <div class="th-item">
         <span class="side ${t.side}">${t.side}</span>
         <span style="color:var(--text-secondary);font-size:10px">${t.symbol}</span>

@@ -31,9 +31,9 @@ export function validateConfig(config: AppConfig, riskConfig: RiskConfig): Valid
       );
     }
 
-    if (riskConfig.maxRiskPerTrade <= 0 || riskConfig.maxRiskPerTrade > 0.01) {
+    if (riskConfig.maxRiskPerTrade <= 0 || riskConfig.maxRiskPerTrade > 0.05) {
       errors.push(
-        `LIVE MODE: maxRiskPerTrade must be > 0% and at most 1% (got ${riskConfig.maxRiskPerTrade * 100}%)`,
+        `LIVE MODE: maxRiskPerTrade must be > 0% and at most 5% (got ${riskConfig.maxRiskPerTrade * 100}%)`,
       );
     }
 

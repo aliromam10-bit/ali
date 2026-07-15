@@ -11,6 +11,10 @@ export interface AppConfig {
     leverage: number;
     env: BybitEnvConfig;
   };
+  telegram: {
+    botToken: string;
+    chatId: string;
+  };
 }
 
 export const MAX_LEVERAGE = 5;
@@ -31,6 +35,10 @@ export function loadConfig(): AppConfig {
       demo: env.demo,
       leverage,
       env,
+    },
+    telegram: {
+      botToken: process.env.TELEGRAM_BOT_TOKEN ?? '',
+      chatId: process.env.TELEGRAM_CHAT_ID ?? '',
     },
   };
 }
