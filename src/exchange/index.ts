@@ -319,6 +319,24 @@ export class BybitConnector {
     return raw.map((c) => c.map((v) => Number(v ?? 0)) as unknown as number[]);
   }
 
+  /**
+   * Returns the full ccxt markets map (cached by ccxt after first call).
+   * Used by the market scanner to discover all tradable USDT Perpetual Futures.
+   */
+  async fetchMarkets(): Promise<Record<string, unknown>> {
+    return (await this.exchange.loadMarkets()) as Record<string, unknown>;
+  }
+
+  /** Loads and returns the ccxt markets map. */
+  async loadMarkets(): Promise<Record<string, unknown>> {
+    return (await this.exchange.loadMarkets()) as Record<string, unknown>;
+  }
+
+  /** Fetches tickers for all symbols. */
+  async fetchTickers(): Promise<Record<string, unknown>> {
+    return withRetry(() => this.exchange.fetchTickers());
+  }
+
   async setTradingStop(
     symbol: string,
     stopLossPrice: number,

@@ -1,0 +1,203 @@
+import { type BybitConnector } from '../exchange';
+import { logger } from '../utils';
+import { ReasoningFeed } from '../reasoning/feed';
+
+export interface MarketInfo {
+  symbol: string;
+  baseAsset: string;
+  quoteAsset: string;
+  volume24h: number;
+  openInterest: number;
+  fundingRate: number;
+  price: number;
+  priceChange24h: number;
+  listed: boolean;
+  active: boolean;
+}
+
+export interface ScannerConfig {
+  refreshMarketsIntervalMs: number;
+  scanIntervalMs: number;
+  minVolume24h: number;
+  minAgeHours: number;
+  maxConcurrency: number;
+}
+
+export const defaultScannerConfig: ScannerConfig = {
+  refreshMarketsIntervalMs: 60 * 60 * 1000,
+  scanIntervalMs: 30_000,
+  minVolume24h: 1_000_000,
+  minAgeHours: 48,
+  maxConcurrency: 5,
+};
+
+export class MarketScanner {
+  private connector: BybitConnector;
+  private config: ScannerConfig;
+  private allSymbols: MarketInfo[] = [];
+  private tradableSymbols: MarketInfo[] = [];
+  private refreshTimer: ReturnType<typeof setInterval> | null = null;
+  private scanTimer: ReturnType<typeof setInterval> | null = null;
+  private scanCallbacks: Array<(symbols: MarketInfo[]) => void> = [];
+  private lastRefresh = 0;
+  private feed: ReasoningFeed;
+
+  constructor(connector: BybitConnector, config: ScannerConfig = defaultScannerConfig) {
+    this.connector = connector;
+    this.config = config;
+    this.feed = ReasoningFeed.getInstance();
+  }
+
+  onScan(cb: (symbols: MarketInfo[]) => void): void {
+    this.scanCallbacks.push(cb);
+  }
+
+  async start(): Promise<void> {
+    await this.refreshMarkets();
+    this.refreshTimer = setInterval(
+      () => void this.refreshMarkets(),
+      this.config.refreshMarketsIntervalMs,
+    );
+    this.scanTimer = setInterval(() => void this.runScan(), this.config.scanIntervalMs);
+    logger.info('MarketScanner started', {
+      refreshIntervalMs: this.config.refreshMarketsIntervalMs,
+      scanIntervalMs: this.config.scanIntervalMs,
+    });
+  }
+
+  stop(): void {
+    if (this.refreshTimer) clearInterval(this.refreshTimer);
+    if (this.scanTimer) clearInterval(this.scanTimer);
+    this.refreshTimer = null;
+    this.scanTimer = null;
+    this.feed.push('SYSTEM', '🛑 MarketScanner stopped');
+  }
+
+  getTradableSymbols(): MarketInfo[] {
+    return [...this.tradableSymbols];
+  }
+
+  getAllSymbols(): MarketInfo[] {
+    return [...this.allSymbols];
+  }
+
+  isTradable(symbol: string): boolean {
+    return this.tradableSymbols.some((m) => m.symbol === symbol);
+  }
+
+  private async refreshMarkets(): Promise<void> {
+    try {
+      const tickers = await this.connector.fetchTickers();
+      const markets = await this.connector.loadMarkets();
+
+      const now = Date.now();
+      const symbols: MarketInfo[] = [];
+
+      for (const [symbol, market] of Object.entries(markets)) {
+        const m = market as any;
+        if (!m.active || m.quote !== 'USDT' || m.linear !== true) continue;
+        if (m.type !== 'swap' && m.type !== 'future') continue;
+
+        const ticker = tickers[symbol] as any;
+        if (!ticker) continue;
+
+        const firstTrade = m.info?.launchTs ?? m.info?.listTime ?? 0;
+        const ageHours = firstTrade > 0 ? (now - firstTrade) / (60 * 60 * 1000) : Infinity;
+
+        symbols.push({
+          symbol,
+          baseAsset: m.base ?? '',
+          quoteAsset: m.quote ?? '',
+          volume24h: Number(ticker?.quoteVolume ?? 0),
+          openInterest: Number(m.info?.openInterest ?? 0),
+          fundingRate: Number(ticker?.fundingRate ?? 0),
+          price: Number(ticker?.last ?? 0),
+          priceChange24h: Number(ticker?.percentage ?? 0),
+          listed: ageHours > this.config.minAgeHours,
+          active: m.active !== false,
+        });
+      }
+
+      this.allSymbols = symbols;
+      this.tradableSymbols = symbols.filter(
+        (m) =>
+          m.active &&
+          m.listed &&
+          m.volume24h >= this.config.minVolume24h &&
+          m.quoteAsset === 'USDT',
+      );
+
+      this.tradableSymbols.sort((a, b) => b.volume24h - a.volume24h);
+
+      this.lastRefresh = now;
+      logger.info('MarketScanner: markets refreshed', {
+        total: this.allSymbols.length,
+        tradable: this.tradableSymbols.length,
+      });
+      this.feed.push(
+        'SYSTEM',
+        `📡 MarketScanner: ${this.tradableSymbols.length}/${this.allSymbols.length} tradable USDT perpetual symbols`,
+      );
+    } catch (err) {
+      logger.error('MarketScanner: refresh failed', { error: (err as Error).message });
+    }
+  }
+
+  private async runScan(): Promise<void> {
+    try {
+      const symbols = this.tradableSymbols;
+      if (symbols.length === 0) return;
+
+      const updated: MarketInfo[] = [];
+      const batches = this.chunk(symbols, this.config.maxConcurrency);
+
+      for (const batch of batches) {
+        const results = await Promise.allSettled(batch.map((m) => this.scanSymbol(m.symbol)));
+        for (const r of results) {
+          if (r.status === 'fulfilled' && r.value) updated.push(r.value);
+        }
+      }
+
+      if (updated.length > 0) {
+        const updatedMap = new Map(updated.map((m) => [m.symbol, m]));
+        this.tradableSymbols = this.tradableSymbols.map((m) => updatedMap.get(m.symbol) ?? m);
+      }
+
+      for (const cb of this.scanCallbacks) {
+        try {
+          cb(this.tradableSymbols);
+        } catch {}
+      }
+    } catch (err) {
+      logger.error('MarketScanner: scan cycle error', { error: (err as Error).message });
+    }
+  }
+
+  private async scanSymbol(symbol: string): Promise<MarketInfo | null> {
+    try {
+      const ticker = await this.connector.fetchTicker(symbol);
+      if (!ticker) return null;
+      const existing = this.tradableSymbols.find((m) => m.symbol === symbol);
+      return {
+        symbol,
+        baseAsset: existing?.baseAsset ?? '',
+        quoteAsset: 'USDT',
+        volume24h: Number((ticker as any).quoteVolume ?? 0),
+        openInterest: existing?.openInterest ?? 0,
+        fundingRate: Number((ticker as any).fundingRate ?? 0),
+        price: Number((ticker as any).last ?? 0),
+        priceChange24h: Number((ticker as any).percentage ?? 0),
+        listed: true,
+        active: true,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  private chunk<T>(arr: T[], size: number): T[][] {
+    const result: T[][] = [];
+    for (let i = 0; i < arr.length; i += size) result.push(arr.slice(i, i + size));
+    return result;
+  }
+}

@@ -372,6 +372,16 @@ export class RiskManager {
     return { ...this.config };
   }
 
+  async getBalance(): Promise<{
+    totalEquity: number;
+    availableBalance: number;
+    walletBalance: number;
+  } | null> {
+    const balance = await this.fetchUsdtBalance();
+    if (balance === null) return null;
+    return { totalEquity: balance, availableBalance: balance, walletBalance: balance };
+  }
+
   /**
    * Updates the capital allocation percentage at runtime (1–100).
    * Applies immediately to all future trades. Returns success/failure so the

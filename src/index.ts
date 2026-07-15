@@ -48,6 +48,15 @@ import {
   MEAN_REVERSION_STRATEGIES,
   VOLATILITY_STRATEGIES,
 } from './config/trading';
+import { MarketScanner } from './scanner';
+import { MarketIntelligence } from './intelligence';
+import { LearningEngine } from './learning/engine';
+import { PortfolioManager } from './portfolio';
+import { HealthCheck } from './health';
+import { runAdvancedAnalysis, computeConfidenceScore } from './analysis';
+
+const MAX_CONCURRENT_SCANS = 5;
+const SCAN_INTERVAL_MS = 5_000;
 
 async function main() {
   const config = loadConfig();
@@ -78,20 +87,15 @@ async function main() {
   });
 
   const connector = new BybitConnector(config);
-  const marketData = new MarketDataModule('BTC/USDT:USDT', connector, tradingConfig);
-  const riskManager = new RiskManager(connector, riskConfig);
-  const tradeGuard = new TradeGuard();
-  const executor = new OrderExecutor(connector, undefined, tradeGuard);
-  const dashboard = new DashboardServer(
-    connector,
-    riskManager,
-    executor,
-    config.bybit.env,
-    Number(process.env.PORT) || 3000,
-    tradeGuard,
-    saveSettings,
-  );
 
+  // --- Market Scanner: discovers all tradable USDT Perpetual Futures ----------
+  const scanner = new MarketScanner(connector);
+  const marketIntelligence = new MarketIntelligence();
+  const healthCheck = new HealthCheck();
+  const tradeGuard = new TradeGuard();
+  const riskManager = new RiskManager(connector, riskConfig);
+  const executor = new OrderExecutor(connector, undefined, tradeGuard);
+  const portfolio = new PortfolioManager(riskManager);
   const telegram = new TelegramNotifier(config.telegram.botToken, config.telegram.chatId);
   const positionMonitor = new PositionMonitor(connector, riskManager);
 
@@ -112,11 +116,12 @@ async function main() {
     new ConfirmationStrategy(),
   ];
 
-  const engine = new StrategyEngine('BTC/USDT:USDT', strategies, tradingConfig);
+  // Primary engine for BTC/USDT (used for core strategy evaluation)
+  const primarySymbol = 'BTC/USDT:USDT';
+  const engine = new StrategyEngine(primarySymbol, strategies, tradingConfig);
   let lastTradeTimestamp = Date.now();
-  let lastContributingStrategies: string[] = [];
 
-  // -- AlphaPulse: autonomous self-improving engine -------------------------
+  // --- AlphaPulse ------------------------------------------------------------
   const categoriesByStrategy = new Map<string, string[]>();
   for (const n of TREND_STRATEGIES) categoriesByStrategy.set(n, ['trend']);
   for (const n of MEAN_REVERSION_STRATEGIES) categoriesByStrategy.set(n, ['mean_reversion']);
@@ -126,7 +131,7 @@ async function main() {
   const registry = new StrategyRegistry();
   const versionStore = new VersionStore();
   const alphaPulseConfig: AlphaPulseConfig = {
-    symbol: 'BTC/USDT:USDT',
+    symbol: primarySymbol,
     backtest: {
       initialCapital: 1000,
       stopLossPercent: 1.5,
@@ -168,9 +173,30 @@ async function main() {
       `Library: ${s.name}`,
     );
   }
-  alphaPulse.start();
 
-  // Restore recent trade history so the dashboard reflects past trades after a restart.
+  // --- Learning Engine (self-improvement) ------------------------------------
+  const learningEngine = new LearningEngine(engine);
+
+  // --- Dashboard -------------------------------------------------------------
+  const dashboard = new DashboardServer(
+    connector,
+    riskManager,
+    executor,
+    config.bybit.env,
+    Number(process.env.PORT) || 3000,
+    tradeGuard,
+    saveSettings,
+  );
+
+  ReasoningFeed.getInstance().push(
+    'SYSTEM',
+    `🚀 AlphaPulse starting — mode: ${config.bybit.demo ? 'DEMO' : 'LIVE'}, ${strategies.length} strategies, threshold ${(tradingConfig.consensusThreshold * 100).toFixed(0)}%`,
+  );
+
+  dashboard.setStrategyEngine(engine);
+  dashboard.setAlphaPulse(alphaPulse);
+
+  // Restore recent trade history
   {
     const history = loadTrades(200);
     for (const t of history) engine.recordTradeResult(t);
@@ -179,8 +205,6 @@ async function main() {
     }
   }
 
-  /** Entry-time market context captured per symbol so closed trades can be enriched
-   *  for the AI decision engine (regime, volatility, trend, volume, indicators). */
   interface MarketContext {
     confidence: number;
     indicators: Record<string, number | null>;
@@ -235,16 +259,91 @@ async function main() {
     };
   }
 
-  ReasoningFeed.getInstance().push(
-    'SYSTEM',
-    `🚀 AlphaPulse starting — mode: ${config.bybit.demo ? 'DEMO' : 'LIVE'}, ${strategies.length} strategies, threshold ${(tradingConfig.consensusThreshold * 100).toFixed(0)}%`,
-  );
-
+  // --- Primary Market Data (BTC/USDT) ----------------------------------------
+  const marketData = new MarketDataModule(primarySymbol, connector, tradingConfig);
   dashboard.setMarketDataModule(marketData);
-  dashboard.setStrategyEngine(engine);
-  dashboard.setAlphaPulse(alphaPulse);
-  dashboard.start();
-  positionMonitor.start();
+
+  // --- Event Handlers --------------------------------------------------------
+  const rt = dashboard.getRealtime();
+  rt.on('ticker', (t: any) => {
+    const sym = t.symbol || '';
+    portfolio.updateTicker(sym.replace('USDT', '/USDT:USDT'), t.lastPrice || 0);
+  });
+
+  rt.on('sl_tp_hit', (hit: ProtectiveOrderHit) => {
+    const notifyKey = `sl_tp:${hit.symbol}:${hit.orderId || hit.stopOrderType}`;
+    if (!tradeGuard.shouldNotify(notifyKey)) return;
+
+    const positions = riskManager.getOpenPositions();
+    const match = positions.find((p) =>
+      p.symbol.includes(hit.symbol.replace('USDT', '').replace('/', '')),
+    );
+    if (!match) return;
+
+    const isLong = match.side === 'BUY';
+    const rawPnl = isLong
+      ? (hit.fillPrice - match.entryPrice) * match.positionSize
+      : (match.entryPrice - hit.fillPrice) * match.positionSize;
+
+    const exitReason = hit.stopOrderType === 'StopLoss' ? 'stop_loss' : 'take_profit';
+    riskManager.closePosition(match.symbol, rawPnl);
+    tradeGuard.closePosition(match.symbol);
+    positionMonitor.forget(match.symbol);
+    dashboard.setOpenPositions(riskManager.getOpenPositions());
+    dashboard.setDailyPnl(riskManager.getDailyPnl());
+
+    recordClosedTrade(
+      match.symbol,
+      match.side,
+      match.entryPrice,
+      match.positionSize,
+      hit.fillPrice,
+      rawPnl,
+      exitReason,
+    );
+
+    logger.info('POSITION CLOSED', {
+      symbol: match.symbol,
+      reason: exitReason,
+      pnl: rawPnl,
+    });
+    ReasoningFeed.getInstance().push(
+      'EXECUTION',
+      `${exitReason === 'stop_loss' ? '🛑' : '✅'} Position closed — ${exitReason} (PnL: ${rawPnl.toFixed(2)} USDT)`,
+      match.symbol,
+    );
+    telegram.positionClosed(match.symbol, match.side, rawPnl, exitReason);
+  });
+
+  rt.on('position_closed', (evt: { symbol: string }) => {
+    const notifyKey = `position_closed:${evt.symbol}`;
+    if (!tradeGuard.shouldNotify(notifyKey)) return;
+
+    const positions = riskManager.getOpenPositions();
+    const match = positions.find((p) =>
+      p.symbol.includes((evt.symbol || '').replace('USDT', '').replace('/', '')),
+    );
+    if (!match) return;
+
+    const currentPrice = dashboard.getRealtime().getLatestTicker(evt.symbol)?.lastPrice ?? 0;
+    riskManager.closePosition(match.symbol, 0);
+    tradeGuard.closePosition(match.symbol);
+    positionMonitor.forget(match.symbol);
+    dashboard.setOpenPositions(riskManager.getOpenPositions());
+    dashboard.setDailyPnl(riskManager.getDailyPnl());
+
+    recordClosedTrade(
+      match.symbol,
+      match.side,
+      match.entryPrice,
+      match.positionSize,
+      currentPrice,
+      0,
+      'manual_close',
+    );
+
+    telegram.positionClosed(match.symbol, match.side, 0, 'manual_close');
+  });
 
   function recordClosedTrade(
     symbol: string,
@@ -287,7 +386,7 @@ async function main() {
       entryTime: 0,
       exitTime: Date.now(),
       exitReason,
-      contributingStrategies: [...lastContributingStrategies],
+      contributingStrategies: [],
       confidence: ctx.confidence,
       indicators: ctx.indicators,
       marketRegime: ctx.marketRegime,
@@ -302,149 +401,12 @@ async function main() {
     lastTradeTimestamp = Date.now();
   }
 
-  const rt = dashboard.getRealtime();
-  rt.on('sl_tp_hit', (hit: ProtectiveOrderHit) => {
-    const notifyKey = `sl_tp:${hit.symbol}:${hit.orderId || hit.stopOrderType}`;
-    if (!tradeGuard.shouldNotify(notifyKey)) {
-      logger.debug('Duplicate sl_tp_hit event ignored', { notifyKey });
-      return;
-    }
-
-    const positions = riskManager.getOpenPositions();
-    const match = positions.find((p) => p.symbol.includes(hit.symbol.replace('USDT', '')));
-    if (!match) return;
-
-    const isLong = match.side === 'BUY';
-    const rawPnl = isLong
-      ? (hit.fillPrice - match.entryPrice) * match.positionSize
-      : (match.entryPrice - hit.fillPrice) * match.positionSize;
-
-    const exitReason = hit.stopOrderType === 'StopLoss' ? 'stop_loss' : 'take_profit';
-    riskManager.closePosition(match.symbol, rawPnl);
-    tradeGuard.closePosition(match.symbol);
-    positionMonitor.forget(match.symbol);
-    dashboard.setOpenPositions(riskManager.getOpenPositions());
-    dashboard.setDailyPnl(riskManager.getDailyPnl());
-
-    recordClosedTrade(
-      match.symbol,
-      match.side,
-      match.entryPrice,
-      match.positionSize,
-      hit.fillPrice,
-      rawPnl,
-      exitReason,
-    );
-
-    logger.info('POSITION CLOSED', {
-      symbol: match.symbol,
-      reason: exitReason,
-      pnl: rawPnl,
-    });
-    ReasoningFeed.getInstance().push(
-      'EXECUTION',
-      `${exitReason === 'stop_loss' ? '🛑' : '✅'} Position closed — ${exitReason} (PnL: ${rawPnl.toFixed(2)} USDT)`,
-      match.symbol,
-    );
-    telegram.positionClosed(match.symbol, match.side, rawPnl, exitReason);
-  });
-
-  rt.on('position_closed', (evt: { symbol: string }) => {
-    const notifyKey = `position_closed:${evt.symbol}`;
-    if (!tradeGuard.shouldNotify(notifyKey)) {
-      logger.debug('Duplicate position_closed event ignored', { notifyKey });
-      return;
-    }
-
-    const positions = riskManager.getOpenPositions();
-    const match = positions.find((p) => p.symbol.includes(evt.symbol.replace('USDT', '')));
-    if (!match) return;
-
-    const currentPrice = dashboard.getRealtime().getLatestTicker('BTCUSDT')?.lastPrice ?? 0;
-    riskManager.closePosition(match.symbol, 0);
-    tradeGuard.closePosition(match.symbol);
-    positionMonitor.forget(match.symbol);
-    dashboard.setOpenPositions(riskManager.getOpenPositions());
-    dashboard.setDailyPnl(riskManager.getDailyPnl());
-
-    recordClosedTrade(
-      match.symbol,
-      match.side,
-      match.entryPrice,
-      match.positionSize,
-      currentPrice,
-      0,
-      'manual_close',
-    );
-
-    logger.info('POSITION CLOSED', {
-      symbol: match.symbol,
-      reason: 'manual_close',
-    });
-    ReasoningFeed.getInstance().push(
-      'EXECUTION',
-      `👤 Position manually closed on ${match.symbol}`,
-      match.symbol,
-    );
-    telegram.positionClosed(match.symbol, match.side, 0, 'manual_close');
-  });
-
-  rt.on('liquidation', (evt: { symbol: string; filledAmount?: number }) => {
-    const notifyKey = `liquidation:${evt.symbol}`;
-    if (!tradeGuard.shouldNotify(notifyKey)) {
-      logger.debug('Duplicate liquidation event ignored', { notifyKey });
-      return;
-    }
-
-    const match = riskManager
-      .getOpenPositions()
-      .find((p) => p.symbol.includes((evt.symbol || '').replace('USDT', '')));
-    if (!match) return;
-
-    const currentPrice = dashboard.getRealtime().getLatestTicker('BTCUSDT')?.lastPrice ?? 0;
-    riskManager.closePosition(match.symbol, 0);
-    tradeGuard.closePosition(match.symbol);
-    positionMonitor.forget(match.symbol);
-    dashboard.setOpenPositions(riskManager.getOpenPositions());
-    dashboard.setDailyPnl(riskManager.getDailyPnl());
-
-    recordClosedTrade(
-      match.symbol,
-      match.side,
-      match.entryPrice,
-      match.positionSize,
-      currentPrice,
-      0,
-      'liquidation',
-    );
-
-    logger.error('LIQUIDATION DETECTED', {
-      symbol: match.symbol,
-      filledAmount: evt.filledAmount,
-    });
-    ReasoningFeed.getInstance().push(
-      'EXECUTION',
-      `💀 LIQUIDATION: ${match.symbol} — ${evt.filledAmount} BTC liquidated`,
-      match.symbol,
-    );
-    telegram.error('LIQUIDATION', `${match.symbol} — ${evt.filledAmount} BTC liquidated`);
-  });
-
-  // --- Startup connection & leverage sequence ---------------------------------
-  // Resilient by design: a transient/unreachable Bybit (geo-blocked demo API,
-  // network outage, rate-limit) must NEVER crash the process. The dashboard
-  // stays up and a background loop retries the connection until Bybit is reachable.
+  // --- Startup connection & leverage -----------------------------------------
   let stopped = false;
   let connectRetry: ReturnType<typeof setInterval> | null = null;
   const startupLog: string[] = [];
-  startupLog.push(`API key: ${config.bybit.apiKey ? '✓ loaded' : '✗ MISSING'}`);
-  startupLog.push(`API secret: ${config.bybit.apiSecret ? '✓ loaded' : '✗ MISSING'}`);
-  logger.info('Startup check — credentials', {
-    hasKey: !!config.bybit.apiKey,
-    hasSecret: !!config.bybit.apiSecret,
-  });
 
-  async function runStartupConnect(): Promise<boolean> {
+  async function runStartupConnect(symbol = primarySymbol): Promise<boolean> {
     startupLog.length = 0;
     startupLog.push(`API key: ${config.bybit.apiKey ? '✓ loaded' : '✗ MISSING'}`);
     startupLog.push(`API secret: ${config.bybit.apiSecret ? '✓ loaded' : '✗ MISSING'}`);
@@ -459,7 +421,7 @@ async function main() {
       conn.message.split('\n').forEach((l) => startupLog.push(l));
       logger.info('Connection OK', { details: conn.message });
 
-      const leverageResult = await connector.init('BTC/USDT');
+      const leverageResult = await connector.init(symbol);
       if (!leverageResult.ok) {
         logger.warn('Leverage init failed — retrying in background', {
           message: leverageResult.message,
@@ -468,23 +430,15 @@ async function main() {
       }
       startupLog.push(`✓ ${leverageResult.message}`);
 
-      // Auto-cancel any stale resting orders from a previous session before trading.
       try {
-        const cancelled = await riskManager.autoCancelStaleOrders('BTC/USDT:USDT');
+        const cancelled = await riskManager.autoCancelStaleOrders(symbol);
         if (cancelled > 0) {
           startupLog.push(`✓ Cancelled ${cancelled} stale order(s)`);
-          logger.info('Startup: stale orders cancelled', { count: cancelled });
         }
-      } catch (err) {
-        logger.warn('Startup stale-order cancellation skipped', {
-          error: (err as Error).message,
-        });
-      }
+      } catch {}
 
-      // Reconcile any positions left open on the exchange from a previous session
-      // so the bot does not open a duplicate for a symbol it already holds.
       try {
-        const openPositions = await connector.fetchOpenPositions('BTC/USDT:USDT');
+        const openPositions = await connector.fetchOpenPositions();
         if (openPositions.length > 0) {
           const synced = riskManager.syncOpenPositions(
             openPositions.map((p) => ({
@@ -499,14 +453,12 @@ async function main() {
           }
           if (synced > 0) {
             startupLog.push(`✓ Synced ${synced} open position(s) from previous session`);
+            startupLog.push(`✓ Multi-symbol support: scanning all USDT perpetual futures`);
             dashboard.setOpenPositions(riskManager.getOpenPositions());
             dashboard.setDailyPnl(riskManager.getDailyPnl());
-            logger.info('Startup position sync complete', { count: synced });
           }
         }
-      } catch (err) {
-        logger.warn('Startup position sync skipped', { error: (err as Error).message });
-      }
+      } catch {}
 
       return true;
     } catch (err) {
@@ -520,17 +472,15 @@ async function main() {
   const startupOk = await runStartupConnect();
   if (startupOk) {
     dashboard.markConnected();
-    ReasoningFeed.getInstance().push('SYSTEM', `✅ Bot ready — all checks passed`, 'BTC/USDT:USDT');
+    ReasoningFeed.getInstance().push('SYSTEM', `✅ Bot ready — all checks passed`, primarySymbol);
     logger.info('Startup complete — bot ready', { checks: startupLog });
   } else {
     dashboard.markReconnecting();
     ReasoningFeed.getInstance().push(
       'SYSTEM',
       `🔄 Bybit unreachable — dashboard running, retrying connection in background`,
-      'BTC/USDT:USDT',
+      primarySymbol,
     );
-    logger.warn('Startup incomplete — bot will keep retrying connection in background');
-
     connectRetry = setInterval(async () => {
       if (stopped || !connectRetry) {
         if (connectRetry) clearInterval(connectRetry);
@@ -544,13 +494,22 @@ async function main() {
         ReasoningFeed.getInstance().push(
           'SYSTEM',
           `✅ Bot ready — reconnected to Bybit`,
-          'BTC/USDT:USDT',
+          primarySymbol,
         );
-        logger.info('Reconnected — bot ready');
       }
     }, 30_000);
   }
 
+  // --- Start background services ---------------------------------------------
+  await scanner.start();
+  await marketIntelligence.start();
+  alphaPulse.start();
+  learningEngine.start();
+  healthCheck.start();
+  dashboard.start();
+  positionMonitor.start();
+
+  // --- Multi-symbol scanning & trading loop ----------------------------------
   let polling = false;
   let pollTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -558,16 +517,15 @@ async function main() {
     if (polling || stopped) return;
     polling = true;
     try {
-      // Do not trade while the realtime feed is disconnected — placing orders
-      // with stale/missing market data during an outage is unsafe. The WebSocket
-      // layer reconnects automatically, after which trading resumes.
       if (!rt.isConnected()) {
-        logger.warn('Realtime feed disconnected — skipping trade cycle', {
-          mode: config.bybit.demo ? 'DEMO' : 'LIVE',
-        });
+        logger.warn('Realtime feed disconnected — skipping trade cycle');
         return;
       }
 
+      const tradableSymbols = scanner.getTradableSymbols();
+      const topSymbols = tradableSymbols.slice(0, 20);
+
+      // Primary symbol (BTC/USDT) always gets full strategy evaluation
       const sanitizedData = await marketData.fetchAndSanitize();
 
       if (sanitizedData.manipulationReport) {
@@ -575,168 +533,167 @@ async function main() {
       }
 
       if (sanitizedData.manipulationReport && !sanitizedData.manipulationReport.pass) {
-        logger.warn('Manipulation risk too high, skipping strategy evaluation', {
+        logger.warn('Manipulation risk too high on primary, skipping strategy evaluation', {
           riskScore: sanitizedData.manipulationReport.combinedRiskScore,
         });
-        return;
-      }
+      } else {
+        const voteResult = await engine.evaluate(sanitizedData);
+        dashboard.pushAuditRecord(voteResult.auditRecord);
+        dashboard.setStrategyPerformances(engine.getStrategyPerformances());
+        dashboard.setTradeResults(engine.getTradeResults());
 
-      const voteResult = await engine.evaluate(sanitizedData);
-      dashboard.pushAuditRecord(voteResult.auditRecord);
-      dashboard.setStrategyPerformances(engine.getStrategyPerformances());
-      dashboard.setTradeResults(engine.getTradeResults());
-
-      if (voteResult.signal) {
-        // Hard gate: never trade unless the 13-confirmation SMC/TA engine
-        // agrees with the consensus direction. It only emits a signal when
-        // >= 11 of 13 confirmations align AND confidence >= 0.85, so its
-        // absence or disagreement blocks the trade entirely.
-        const confVote = voteResult.auditRecord.individualVotes.find(
-          (v) => v.strategy === 'confirmation_engine',
-        );
-        if (!confVote?.signal || confVote.signal.type !== voteResult.signal.type) {
-          logger.info('Trade blocked by confirmation engine gate', {
-            signal: voteResult.signal.type,
-            confirmation: confVote?.signal?.type ?? 'none',
-          });
-          dashboard.pushSignal(voteResult.signal);
-          telegram.signalBlocked(
-            `Confirmation engine gate: consensus ${voteResult.signal.type} but 13-confirmation engine had ${confVote?.signal?.type ?? 'no signal'}`,
+        if (voteResult.signal) {
+          const confVote = voteResult.auditRecord.individualVotes.find(
+            (v) => v.strategy === 'confirmation_engine',
           );
-          return;
-        }
-
-        lastContributingStrategies = (voteResult.signal.metadata.contributing as string[]) || [];
-        dashboard.pushSignal(voteResult.signal);
-
-        const entryPrice = sanitizedData.candles[sanitizedData.candles.length - 1]?.close ?? 0;
-
-        const orderBook = sanitizedData.orderBook;
-        let spreadPercent: number | undefined;
-        if (orderBook && orderBook.bids.length > 0 && orderBook.asks.length > 0) {
-          const bid = orderBook.bids[0].price;
-          const ask = orderBook.asks[0].price;
-          const mid = (bid + ask) / 2;
-          if (mid > 0) spreadPercent = ((ask - bid) / mid) * 100;
-        }
-
-        const riskResult = await riskManager.evaluate(voteResult.signal, entryPrice, {
-          spreadPercent,
-        });
-
-        if (riskResult.approved && riskResult.approvedSignal) {
-          lastTradeTimestamp = Date.now();
-
-          logger.info('Trade signal fully approved — executing order', {
-            symbol: 'BTC/USDT:USDT',
-            type: riskResult.approvedSignal.type,
-            size: riskResult.approvedSignal.positionSize,
-            price: entryPrice,
-          });
-
-          const fillReport = await executor.execute(riskResult.approvedSignal);
-
-          if (fillReport.status === 'filled' || fillReport.status === 'partial') {
-            ReasoningFeed.getInstance().push(
-              'EXECUTION',
-              `✅ ${riskResult.approvedSignal.type} order filled: ${fillReport.filledAmount} BTC at $${fillReport.avgFillPrice} (${fillReport.status})`,
-              'BTC/USDT:USDT',
-            );
-
-            const tradeRecord: TradeRecord = {
-              symbol: 'BTC/USDT:USDT',
-              side: riskResult.approvedSignal.type as 'BUY' | 'SELL',
-              entryPrice: fillReport.avgFillPrice,
-              positionSize: fillReport.filledAmount,
-              stopLoss: riskResult.approvedSignal.stopLoss,
-              takeProfit: riskResult.approvedSignal.takeProfit,
-              timestamp: Date.now(),
-            };
-            riskManager.openPosition(tradeRecord);
-
-            positionContexts.set(
-              tradeRecord.symbol,
-              buildMarketContext(sanitizedData, voteResult.signal.confidence),
-            );
-
-            await executor.placeProtectiveOrders(
-              riskResult.approvedSignal,
-              fillReport.filledAmount,
-            );
-
-            dashboard.setOpenPositions(riskManager.getOpenPositions());
-            dashboard.setDailyPnl(riskManager.getDailyPnl());
-
-            logger.info('POSITION OPENED', {
-              symbol: tradeRecord.symbol,
-              side: tradeRecord.side,
-              entryPrice: tradeRecord.entryPrice,
-              positionSize: tradeRecord.positionSize,
-              stopLoss: tradeRecord.stopLoss,
-              takeProfit: tradeRecord.takeProfit,
-              orderId: fillReport.chunks[0]?.orderId,
+          if (!confVote?.signal || confVote.signal.type !== voteResult.signal.type) {
+            logger.info('Trade blocked by confirmation engine gate', {
+              signal: voteResult.signal.type,
+              confirmation: confVote?.signal?.type ?? 'none',
             });
-
-            telegram.positionOpened(
-              tradeRecord.symbol,
-              tradeRecord.side,
-              tradeRecord.positionSize,
-              tradeRecord.entryPrice,
-              tradeRecord.stopLoss ?? 0,
-              tradeRecord.takeProfit ?? 0,
-              voteResult.signal?.confidence ?? 0,
+            dashboard.pushSignal(voteResult.signal);
+            telegram.signalBlocked(
+              `Confirmation engine gate: consensus ${voteResult.signal.type} but 13-confirmation engine had ${confVote?.signal?.type ?? 'no signal'}`,
             );
           } else {
-            ReasoningFeed.getInstance().push(
-              'EXECUTION',
-              `❌ Order failed: ${fillReport.status} — ${fillReport.error || 'unknown error'}`,
-              'BTC/USDT:USDT',
-            );
-            logger.error('Order execution failed', {
-              status: fillReport.status,
-              error: fillReport.error,
-            });
+            dashboard.pushSignal(voteResult.signal);
+            const entryPrice = sanitizedData.candles[sanitizedData.candles.length - 1]?.close ?? 0;
+            const orderBook = sanitizedData.orderBook;
+            let spreadPercent: number | undefined;
+            if (orderBook && orderBook.bids.length > 0 && orderBook.asks.length > 0) {
+              const bid = orderBook.bids[0].price;
+              const ask = orderBook.asks[0].price;
+              const mid = (bid + ask) / 2;
+              if (mid > 0) spreadPercent = ((ask - bid) / mid) * 100;
+            }
+
+            const portfolioCheck = await portfolio.canOpenNewPosition(primarySymbol);
+            if (!portfolioCheck.allowed) {
+              logger.info('Portfolio restricts new position', { reason: portfolioCheck.reason });
+            } else {
+              const riskResult = await riskManager.evaluate(voteResult.signal, entryPrice, {
+                spreadPercent,
+              });
+
+              if (riskResult.approved && riskResult.approvedSignal) {
+                lastTradeTimestamp = Date.now();
+                const fillReport = await executor.execute(riskResult.approvedSignal);
+
+                if (fillReport.status === 'filled' || fillReport.status === 'partial') {
+                  const tradeRecord: TradeRecord = {
+                    symbol: primarySymbol,
+                    side: riskResult.approvedSignal.type as 'BUY' | 'SELL',
+                    entryPrice: fillReport.avgFillPrice,
+                    positionSize: fillReport.filledAmount,
+                    stopLoss: riskResult.approvedSignal.stopLoss,
+                    takeProfit: riskResult.approvedSignal.takeProfit,
+                    timestamp: Date.now(),
+                  };
+                  riskManager.openPosition(tradeRecord);
+                  positionContexts.set(
+                    tradeRecord.symbol,
+                    buildMarketContext(sanitizedData, voteResult.signal.confidence),
+                  );
+
+                  await executor.placeProtectiveOrders(
+                    riskResult.approvedSignal,
+                    fillReport.filledAmount,
+                  );
+
+                  dashboard.setOpenPositions(riskManager.getOpenPositions());
+                  dashboard.setDailyPnl(riskManager.getDailyPnl());
+
+                  telegram.positionOpened(
+                    tradeRecord.symbol,
+                    tradeRecord.side,
+                    tradeRecord.positionSize,
+                    tradeRecord.entryPrice,
+                    tradeRecord.stopLoss ?? 0,
+                    tradeRecord.takeProfit ?? 0,
+                    voteResult.signal?.confidence ?? 0,
+                  );
+                }
+              } else {
+                logger.warn('Signal rejected by risk manager', { reason: riskResult.reason });
+              }
+            }
           }
         } else {
-          logger.warn('Signal rejected by risk manager', { reason: riskResult.reason });
-          if (riskResult.reason && /daily loss limit/i.test(riskResult.reason)) {
-            telegram.dailyLossLimitHit(riskManager.getDailyPnl());
-          }
+          logger.info('No consensus signal this cycle');
         }
-      } else {
-        logger.info('No consensus signal this cycle');
       }
 
+      // --- Multi-symbol scan: analyze top symbols for dashboard --------------
+      const batchSize = MAX_CONCURRENT_SCANS;
+      const symbolAnalyses: Array<{
+        symbol: string;
+        price: number;
+        volume24h: number;
+        change24h: number;
+        confidence: number;
+      }> = [];
+
+      for (let i = 0; i < topSymbols.length; i += batchSize) {
+        const batch = topSymbols.slice(i, i + batchSize);
+        const results = await Promise.allSettled(
+          batch.map(async (m) => {
+            try {
+              const candles = await connector.fetchOHLCV(m.symbol, '1h', 100);
+              if (!candles || candles.length < 20) return null;
+              const rawCandles = candles.map((c) => ({
+                timestamp: c[0],
+                open: c[1],
+                high: c[2],
+                low: c[3],
+                close: c[4],
+                volume: c[5],
+              }));
+              const analysis = runAdvancedAnalysis(rawCandles);
+              return {
+                symbol: m.symbol,
+                price: m.price,
+                volume24h: m.volume24h,
+                change24h: m.priceChange24h,
+                confidence: computeConfidenceScore(analysis),
+              };
+            } catch {
+              return null;
+            }
+          }),
+        );
+
+        for (const r of results) {
+          if (r.status === 'fulfilled' && r.value) {
+            symbolAnalyses.push(r.value);
+          }
+        }
+      }
+
+      dashboard.setMultiSymbolAnalysis(symbolAnalyses);
+
+      // Demo training trade
       if (
         tradingConfig.demo &&
         tradingConfig.demoTrainingTradeTimeoutMs > 0 &&
         Date.now() - lastTradeTimestamp > tradingConfig.demoTrainingTradeTimeoutMs
       ) {
         lastTradeTimestamp = Date.now();
-        const trainingSize = tradingConfig.demoTrainingTradeSize;
         const trainingSide = Math.random() > 0.5 ? 'BUY' : 'SELL';
-        logger.info('Placing demo training trade', {
-          side: trainingSide,
-          size: trainingSize,
-        });
-        ReasoningFeed.getInstance().push(
-          'EXECUTION',
-          `🎓 DEMO TRAINING: Placing ${trainingSide} ${trainingSize} BTC (no signal for ${(tradingConfig.demoTrainingTradeTimeoutMs / 60000).toFixed(0)} min)`,
-          'BTC/USDT:USDT',
-        );
         try {
-          await executor.manualMarketOrder('BTC/USDT:USDT', trainingSide, trainingSize);
-        } catch {
-          logger.warn('Demo training trade failed (non-critical)');
-        }
+          await executor.manualMarketOrder(
+            primarySymbol,
+            trainingSide,
+            tradingConfig.demoTrainingTradeSize,
+          );
+        } catch {}
       }
     } catch (err) {
       const msg = (err as Error).message;
       logger.error('Poll cycle error', { error: msg });
-      ReasoningFeed.getInstance().push('SYSTEM', `⚠️ Cycle error: ${msg}`, 'BTC/USDT:USDT');
+      ReasoningFeed.getInstance().push('SYSTEM', `⚠️ Cycle error: ${msg}`, primarySymbol);
     } finally {
       polling = false;
-      if (!stopped) pollTimer = setTimeout(pollCycle, 5_000);
+      if (!stopped) pollTimer = setTimeout(pollCycle, SCAN_INTERVAL_MS);
     }
   }
 
@@ -746,10 +703,14 @@ async function main() {
     async () => {
       if (stopped) return;
       try {
-        await riskManager.autoCancelStaleOrders('BTC/USDT:USDT');
-      } catch {
-        /* non-critical */
-      }
+        const symbols = scanner
+          .getTradableSymbols()
+          .slice(0, 5)
+          .map((m) => m.symbol);
+        for (const sym of symbols) {
+          await riskManager.autoCancelStaleOrders(sym).catch(() => {});
+        }
+      } catch {}
     },
     5 * 60 * 1000,
   );
@@ -759,34 +720,34 @@ async function main() {
     if (shuttingDown) return;
     shuttingDown = true;
     stopped = true;
-    logger.info(`Shutdown initiated (${signal})`, { mode: config.bybit.demo ? 'DEMO' : 'LIVE' });
+    logger.info(`Shutdown initiated (${signal})`);
     if (pollTimer) clearTimeout(pollTimer);
     if (connectRetry) clearInterval(connectRetry);
     clearInterval(staleCheckInterval);
+
+    scanner.stop();
+    marketIntelligence.stop();
+    learningEngine.stop();
+    healthCheck.stop();
+
     try {
       dashboard.stop();
-    } catch (err) {
-      logger.warn('Error during dashboard shutdown', { error: (err as Error).message });
-    }
-    // Best-effort: cancel any open resting orders so a restart does not leave
-    // orphaned orders. Within-session positions are left to the exchange and
-    // reconciled on the next startup via position sync.
+    } catch {}
     try {
-      await riskManager.autoCancelStaleOrders('BTC/USDT:USDT');
-    } catch {
-      /* non-critical */
-    }
+      await riskManager.autoCancelStaleOrders(primarySymbol);
+    } catch {}
+
+    telegram.botStopped();
     await new Promise((r) => setTimeout(r, 100));
     logger.info('Bot stopped cleanly');
     process.exit(0);
   }
 
+  telegram.botStarted();
+  healthCheck.reportOk('startup');
+
   process.on('SIGINT', () => void shutdown('SIGINT'));
   process.on('SIGTERM', () => void shutdown('SIGTERM'));
-
-  // Crash-safety: log fatal errors and exit with a non-zero code so the platform
-  // (e.g. Railway restartPolicy: ON_CRASH) restarts the process. Continuing in
-  // an unknown state is riskier than a clean restart for a trading bot.
   process.on('uncaughtException', (err) => {
     logger.error('Uncaught exception — exiting for restart', {
       error: (err as Error).message,

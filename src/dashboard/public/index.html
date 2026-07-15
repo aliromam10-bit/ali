@@ -297,6 +297,26 @@ body{
       <div class="card-body compact" id="perfPanel"></div>
     </div>
 
+    <!-- SCANNER RESULTS -->
+    <div class="grid-4" style="margin-bottom:8px">
+      <div class="card">
+        <div class="card-header">📡 Scanner: Top Opportunities</div>
+        <div class="card-body compact" id="scannerOpportunities" style="max-height:200px;overflow-y:auto"></div>
+      </div>
+      <div class="card">
+        <div class="card-header">📊 Top Volume Coins</div>
+        <div class="card-body compact" id="scannerVolume" style="max-height:200px;overflow-y:auto"></div>
+      </div>
+      <div class="card">
+        <div class="card-header">🎯 AI Confidence Analysis</div>
+        <div class="card-body compact" id="scannerConfidence" style="max-height:200px;overflow-y:auto"></div>
+      </div>
+      <div class="card">
+        <div class="card-header">📈 Portfolio</div>
+        <div class="card-body compact" id="portfolioPanel" style="max-height:200px;overflow-y:auto"></div>
+      </div>
+    </div>
+
     <!-- EXECUTION -->
     <div class="card" style="margin-bottom:8px">
       <div class="card-header">⚙️ Execution</div>
@@ -372,6 +392,8 @@ function render(){
   renderTradeHistory(d);
   renderSystem(d.system);
   renderPerf(d.strategyPerformances);
+  renderScanner(d);
+  renderPortfolio(d);
   renderLogs('data',d.logs.data);
   renderLogs('strategy',d.logs.strategy);
   renderLogs('risk',d.logs.risk);
@@ -788,6 +810,68 @@ async function trade(side){
     btn.disabled = false;
     btn.textContent = side === 'BUY' ? 'Buy' : 'Sell';
   }
+}
+
+function renderScanner(d){
+  const scanner = d.scanner;
+  if(!scanner){
+    document.getElementById('scannerOpportunities').innerHTML = '<div style="text-align:center;color:var(--text-muted);padding:8px 0">Scanner inactive</div>';
+    document.getElementById('scannerVolume').innerHTML = '';
+    document.getElementById('scannerConfidence').innerHTML = '';
+    return;
+  }
+  const opps = scanner.topOpportunities || [];
+  document.getElementById('scannerOpportunities').innerHTML = opps.length ? opps.map(s => `
+    <div class="stat-row">
+      <span class="stat-label">${s.symbol.replace('/USDT:USDT','')}</span>
+      <span class="stat-value green">${s.confidence.toFixed(0)}%</span>
+      <span style="font-size:10px;color:var(--text-muted)">$${fmt(s.price)}</span>
+    </div>
+  `).join('') : '<div style="text-align:center;color:var(--text-muted);padding:8px 0">No opportunities</div>';
+
+  const topVol = scanner.topVolume || [];
+  document.getElementById('scannerVolume').innerHTML = topVol.length ? topVol.map(s => `
+    <div class="stat-row">
+      <span class="stat-label">${s.symbol.replace('/USDT:USDT','')}</span>
+      <span class="stat-value">$${fmt(s.volume24h)}</span>
+      <span class="stat-value ${s.change24h >= 0 ? 'green' : 'red'}">${(s.change24h).toFixed(2)}%</span>
+    </div>
+  `).join('') : '<div style="text-align:center;color:var(--text-muted);padding:8px 0">No data</div>';
+
+  const multi = d.multiSymbolAnalysis || [];
+  document.getElementById('scannerConfidence').innerHTML = multi.length ? multi.sort((a,b) => b.confidence - a.confidence).slice(0,15).map(s => `
+    <div class="stat-row">
+      <span class="stat-label">${s.symbol.replace('/USDT:USDT','')}</span>
+      <span class="stat-value ${s.confidence >= 60 ? 'green' : s.confidence >= 40 ? 'yellow' : 'red'}">${s.confidence.toFixed(0)}%</span>
+      <span style="font-size:10px;color:var(--text-muted)">$${fmt(s.price)}</span>
+    </div>
+  `).join('') : '<div style="text-align:center;color:var(--text-muted);padding:8px 0">Scanning...</div>';
+}
+
+function renderPortfolio(d){
+  const pos = d.positions || [];
+  const perf = d.performance || {};
+  const bal = d.balance || {};
+  const cap = d.capital || {};
+  const totalPos = pos.length;
+  const totalEquity = bal.totalEquity || 0;
+  const allocPct = cap.capitalAllocationPercent || 100;
+  const allocCapital = totalEquity * (allocPct / 100);
+  const usedMargin = bal.usedMargin || 0;
+  const availMargin = Math.max(0, allocCapital - usedMargin);
+  const totalRisk = pos.reduce((s, p) => s + Math.abs(p.pnl || 0), 0);
+  const portRiskPct = allocCapital > 0 ? (totalRisk / allocCapital * 100) : 0;
+
+  document.getElementById('portfolioPanel').innerHTML = `
+    <div class="stat-row"><span class="stat-label">Account Equity</span><span class="stat-value blue">$${fmt2(totalEquity)}</span></div>
+    <div class="stat-row"><span class="stat-label">Allocated Capital</span><span class="stat-value green">$${fmt2(allocCapital)} (${allocPct}%)</span></div>
+    <div class="stat-row"><span class="stat-label">Used Margin</span><span class="stat-value">$${fmt2(usedMargin)}</span></div>
+    <div class="stat-row"><span class="stat-label">Available Margin</span><span class="stat-value ${availMargin > 0 ? 'green' : 'red'}">$${fmt2(availMargin)}</span></div>
+    <div class="stat-row"><span class="stat-label">Open Positions</span><span class="stat-value">${totalPos}</span></div>
+    <div class="stat-row"><span class="stat-label">Portfolio Risk</span><span class="stat-value ${portRiskPct > 30 ? 'red' : 'yellow'}">${portRiskPct.toFixed(1)}%</span></div>
+    <div class="stat-row"><span class="stat-label">Win Rate</span><span class="stat-value green">${perf.winRate ? (perf.winRate*100).toFixed(1) + '%' : '—'}</span></div>
+    <div class="stat-row"><span class="stat-label">Daily PnL</span><span class="stat-value ${perf.dailyPnl >= 0 ? 'green' : 'red'}">${perf.dailyPnl >= 0 ? '+' : ''}$${fmt2(perf.dailyPnl)}</span></div>
+  `;
 }
 
 function showToast(msg, type = 'info'){

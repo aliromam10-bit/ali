@@ -295,6 +295,26 @@ export class DashboardServer {
     this.dailyPnl = pnl;
   }
 
+  private multiSymbolAnalysis: Array<{
+    symbol: string;
+    price: number;
+    volume24h: number;
+    change24h: number;
+    confidence: number;
+  }> = [];
+
+  setMultiSymbolAnalysis(
+    analysis: Array<{
+      symbol: string;
+      price: number;
+      volume24h: number;
+      change24h: number;
+      confidence: number;
+    }>,
+  ): void {
+    this.multiSymbolAnalysis = analysis;
+  }
+
   start(maxPort = this.port + 100): Promise<number> {
     return new Promise<number>((resolve) => {
       const attempt = (candidate: number): void => {
@@ -817,6 +837,21 @@ export class DashboardServer {
               regime: this.latestAuditRecord.regime,
             }
           : null,
+        multiSymbolAnalysis: this.multiSymbolAnalysis.slice(0, 50),
+        scanner: {
+          totalSymbols: this.multiSymbolAnalysis.length,
+          topOpportunities: this.multiSymbolAnalysis
+            .filter((s) => s.confidence > 60)
+            .sort((a, b) => b.confidence - a.confidence)
+            .slice(0, 10),
+          topVolume: [...this.multiSymbolAnalysis]
+            .sort((a, b) => b.volume24h - a.volume24h)
+            .slice(0, 10),
+        },
+        learning: {
+          recentChanges: [],
+          totalTrades: this.tradeResults.length,
+        },
         timestamp: Date.now(),
       },
     };
