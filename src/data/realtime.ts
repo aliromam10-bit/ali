@@ -87,20 +87,17 @@ export class BybitRealtime {
   private ws: WebSocket | null = null;
   private privateWs: WebSocket | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private privateReconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private reconnectAttempt = 0;
-  private pingTimer: ReturnType<typeof setInterval> | null = null;
-  private privatePingTimer: ReturnType<typeof setInterval> | null = null;
+  private stopped = false;
   private handlers = new Map<string, Set<DataHandler>>();
   private lastTicker = new Map<string, RealtimeTicker>();
   private lastKlines = new Map<string, RealtimeKline>();
-  private lastOrderBook = new Map<string, RealtimeOrderBook>();
-  private lastTrades: RealtimeTrade[] = [];
   private subscribedTopics = new Set<string>();
+  private seenOrderIds = new Set<string>();
+  private seenExecutionIds = new Set<string>();
   private apiKey: string;
   private apiSecret: string;
-  private positionUpdate: PositionUpdate | null = null;
-  private walletUpdate: WalletUpdate | null = null;
-  private authenticated = false;
   private useFallback = false;
 
   private envConfig: BybitEnvConfig;
@@ -114,10 +111,6 @@ export class BybitRealtime {
   on(event: string, handler: DataHandler): void {
     if (!this.handlers.has(event)) this.handlers.set(event, new Set());
     this.handlers.get(event)!.add(handler);
-  }
-
-  off(event: string, handler: DataHandler): void {
-    this.handlers.get(event)?.delete(handler);
   }
 
   private emit(type: string, data: any): void {
@@ -134,32 +127,11 @@ export class BybitRealtime {
     return this.lastTicker.get(symbol);
   }
 
-  getLatestKline(symbol: string, interval: string): RealtimeKline | undefined {
-    return this.lastKlines.get(`${symbol}_${interval}`);
-  }
-
-  getLatestOrderBook(symbol: string): RealtimeOrderBook | undefined {
-    return this.lastOrderBook.get(symbol);
-  }
-
-  getLatestTrades(): RealtimeTrade[] {
-    return this.lastTrades;
-  }
-
-  getPositionUpdate(): PositionUpdate | null {
-    return this.positionUpdate;
-  }
-
-  getWalletUpdate(): WalletUpdate | null {
-    return this.walletUpdate;
-  }
-
   isConnected(): boolean {
     return this.ws?.readyState === WebSocket.OPEN || this.privateWs?.readyState === WebSocket.OPEN;
   }
 
   connect(): void {
-    this.authenticated = false;
     this.useFallback = false;
     this.doConnect();
     this.connectPrivate();
@@ -203,6 +175,7 @@ export class BybitRealtime {
 
     if (onUnexpectedResponse) {
       ws.on('unexpected-response', (_request: any, response: any) => {
+        if (pingTimer) clearInterval(pingTimer);
         onUnexpectedResponse(response);
       });
     }
@@ -290,6 +263,7 @@ export class BybitRealtime {
             this.doConnect();
           } else {
             logger.error('Both WebSocket URLs failed, retrying primary in 30s');
+            if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
             this.reconnectTimer = setTimeout(() => {
               this.useFallback = false;
               this.doConnect();
@@ -318,7 +292,6 @@ export class BybitRealtime {
       onMessage: (msg) => {
         if (msg.op === 'auth') {
           if (msg.success === true) {
-            this.authenticated = true;
             logger.info('✓ Private WebSocket authenticated successfully');
             ReasoningFeed.getInstance().push('DATA', '✅ ✓ Private WS authenticated');
             this.resubscribePrivate();
@@ -354,7 +327,9 @@ export class BybitRealtime {
         }
       },
       onClose: () => {
-        setTimeout(() => this.connectPrivate(), 5000);
+        if (this.stopped) return;
+        if (this.privateReconnectTimer) clearTimeout(this.privateReconnectTimer);
+        this.privateReconnectTimer = setTimeout(() => this.connectPrivate(), 5000);
       },
     });
   }
@@ -368,6 +343,11 @@ export class BybitRealtime {
 
     this.privateWs.send(JSON.stringify({ op: 'auth', args: [this.apiKey, expires, signature] }));
     logger.info('Private WebSocket auth sent');
+  }
+
+  private markSeen(set: Set<string>, id: string, maxSize = 5000): void {
+    if (set.size >= maxSize) set.clear();
+    set.add(id);
   }
 
   private resubscribePublic(): void {
@@ -385,6 +365,7 @@ export class BybitRealtime {
   }
 
   private scheduleReconnect(): void {
+    if (this.stopped) return;
     this.reconnectAttempt++;
     const delay = Math.min(
       1000 * Math.pow(2, Math.min(this.reconnectAttempt, 5)),
@@ -394,10 +375,9 @@ export class BybitRealtime {
 
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
     this.reconnectTimer = setTimeout(() => {
+      if (this.stopped) return;
       this.useFallback = false;
-      this.authenticated = false;
       this.orderBookCache.clear();
-      this.lastTrades = [];
       this.doConnect();
     }, delay);
   }
@@ -451,10 +431,9 @@ export class BybitRealtime {
   }
 
   disconnect(): void {
-    this.reconnectAttempt = 999;
+    this.stopped = true;
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
-    if (this.pingTimer) clearInterval(this.pingTimer);
-    if (this.privatePingTimer) clearInterval(this.privatePingTimer);
+    if (this.privateReconnectTimer) clearTimeout(this.privateReconnectTimer);
     if (this.ws) {
       try {
         this.ws.close();
@@ -528,8 +507,6 @@ export class BybitRealtime {
         side: item.side || item.S || 'Buy',
         timestamp: parseInt(item.timestamp) || parseInt(item.T) || Date.now(),
       };
-      this.lastTrades.unshift(trade);
-      if (this.lastTrades.length > 200) this.lastTrades = this.lastTrades.slice(0, 200);
       this.emit('trade', trade);
     }
   }
@@ -583,7 +560,6 @@ export class BybitRealtime {
       ob.bids.sort((a, b) => b.price - a.price);
       ob.asks.sort((a, b) => a.price - b.price);
       this.orderBookCache.set(symbol, ob);
-      this.lastOrderBook.set(symbol, ob);
       this.emit('orderbook', ob);
     } catch (err) {
       logger.error('OrderBook handler error', { error: (err as Error).message });
@@ -593,20 +569,39 @@ export class BybitRealtime {
   private handleWallet(data: any): void {
     const items = Array.isArray(data) ? data : [data];
     for (const item of items) {
-      this.walletUpdate = {
+      const walletUpdate: WalletUpdate = {
         accountType: item.accountType || '',
         totalEquity: item.totalEquity || '0',
         walletBalance: item.walletBalance || '0',
         unrealisedPnl: item.unrealisedPnl || '0',
         coin: item.coin || [],
       };
-      this.emit('wallet', this.walletUpdate);
+      this.emit('wallet', walletUpdate);
     }
   }
 
   private handleExecution(data: any): void {
     const items = Array.isArray(data) ? data : [data];
     for (const item of items) {
+      const execId = item.execId || '';
+      if (execId) {
+        if (this.seenExecutionIds.has(execId)) {
+          logger.debug('Duplicate execution event ignored', { execId });
+          continue;
+        }
+        this.markSeen(this.seenExecutionIds, execId);
+      }
+
+      logger.info('EXECUTION EVENT', {
+        symbol: item.symbol,
+        execId,
+        orderId: item.orderId || '',
+        execType: item.execType || '',
+        side: item.side || '',
+        execQty: item.execQty || '',
+        execPrice: item.execPrice || '',
+      });
+
       if (item.execType === 'AdlTrade' || item.execType === 'Liquidation') {
         logger.warn('Liquidation detected via execution WebSocket', {
           symbol: item.symbol,
@@ -629,6 +624,15 @@ export class BybitRealtime {
   private handleOrder(data: any): void {
     const items = Array.isArray(data) ? data : [data];
     for (const item of items) {
+      const orderId = item.orderId || '';
+      if (orderId) {
+        if (this.seenOrderIds.has(orderId)) {
+          logger.debug('Duplicate order event ignored', { orderId });
+          continue;
+        }
+        this.markSeen(this.seenOrderIds, orderId);
+      }
+
       const stopType: string = item.stopOrderType || '';
       const orderStatus: string = item.orderStatus || '';
       const isReduceOnly = item.reduceOnly === true;
@@ -661,7 +665,7 @@ export class BybitRealtime {
   private handlePosition(data: any): void {
     const items = Array.isArray(data) ? data : [data];
     for (const item of items) {
-      this.positionUpdate = {
+      const positionUpdate: PositionUpdate = {
         symbol: item.symbol || '',
         side: item.side || '',
         size: parseFloat(item.size) || 0,
@@ -673,7 +677,7 @@ export class BybitRealtime {
         leverage: item.leverage || '1',
         timestamp: Date.now(),
       };
-      this.emit('position', this.positionUpdate);
+      this.emit('position', positionUpdate);
 
       const sym = item.symbol || '';
       const prevSize = this.prevPositionSizes.get(sym) ?? 0;
@@ -689,12 +693,6 @@ export class BybitRealtime {
           prevSize,
           currSize,
           reducedBy: prevSize - currSize,
-        });
-        this.emit('position_partial_close', {
-          symbol: sym,
-          prevSize,
-          currSize,
-          timestamp: Date.now(),
         });
       }
     }

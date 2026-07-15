@@ -43,8 +43,6 @@ export interface TradingConfig {
     pumpDumpPricePercent: number;
     stopHuntingWickPercent: number;
     fundingRateSpikeThreshold: number;
-    crossExchangeDivergencePercent: number;
-    referenceExchange: string;
   };
 }
 
@@ -84,9 +82,7 @@ export const defaultTradingConfig: TradingConfig = {
     maxSpreadPercent: 0.1,
     pumpDumpVolumeMultiplier: 5,
     pumpDumpPricePercent: 0.03,
-    stopHuntingWickPercent: 0.015,
+    stopHuntingWickPercent: 5,
     fundingRateSpikeThreshold: 0.001,
-    crossExchangeDivergencePercent: 0.005,
-    referenceExchange: 'binance',
   },
 };

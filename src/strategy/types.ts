@@ -8,6 +8,7 @@ export interface TradeSignal {
   timestamp: number;
   strategy: string;
   confidence: number;
+  id?: string;
   reason?: string;
   metadata: Record<string, unknown>;
 }

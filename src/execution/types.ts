@@ -3,19 +3,19 @@ import { type ApprovedTradeSignal } from '../risk/types';
 export interface ExecutionConfig {
   maxSpreadPercent: number;
   slippageTolerance: number;
-  maxChunkSize: number;
-  orderTimeoutMs: number;
-  fillPollIntervalMs: number;
-  maxFillRetries: number;
+  /** Single market order is used for normal trades. Split into chunks only when the
+   *  total size exceeds this Bybit per-order limit (e.g. 100 BTC on BTCUSDT linear). */
+  maxOrderSize: number;
+  fillConfirmRetries: number;
+  fillConfirmIntervalMs: number;
 }
 
 export const defaultExecutionConfig: ExecutionConfig = {
   maxSpreadPercent: 0.1,
   slippageTolerance: 0.05,
-  maxChunkSize: 0.05,
-  orderTimeoutMs: 30_000,
-  fillPollIntervalMs: 2_000,
-  maxFillRetries: 15,
+  maxOrderSize: 100,
+  fillConfirmRetries: 3,
+  fillConfirmIntervalMs: 500,
 };
 
 export type FillStatus = 'filled' | 'partial' | 'cancelled' | 'failed';
@@ -28,11 +28,6 @@ export interface FillReport {
   chunks: { orderId: string; amount: number; price: number; filled: boolean }[];
   totalFees?: number;
   error?: string;
-}
-
-export interface ChunkOrder {
-  amount: number;
-  price: number;
 }
 
 export interface SpreadInfo {

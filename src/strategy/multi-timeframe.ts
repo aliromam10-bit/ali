@@ -1,6 +1,7 @@
 import { type IStrategy, type TradeSignal } from './types';
 import { type SanitizedData } from '../data/types';
 import { toRawCandle } from '../data';
+import { logger } from '../utils';
 import { ema } from './indicators';
 import { type TradingConfig } from '../config/trading';
 import { type BybitConnector } from '../exchange';
@@ -36,10 +37,8 @@ export class MultiTimeframeConfirmationStrategy implements IStrategy {
       middleData = { ...data, candles: toRaw(middleCandles) };
       higherData = { ...data, candles: toRaw(higherCandles) };
     } catch {
-      const last80 = data.candles.slice(-80);
-      lowerData = { ...data, candles: last80 };
-      middleData = { ...data, candles: last80 };
-      higherData = { ...data, candles: last80 };
+      logger.warn('Multi-timeframe data fetch failed, skipping signal this cycle', { symbol });
+      return null;
     }
 
     const lowerCloses = lowerData.candles.map((c) => c.close);

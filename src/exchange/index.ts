@@ -101,7 +101,7 @@ export class BybitConnector {
 
       // Fallback: call Bybit v5 API directly
       try {
-        await this.setLeverageDirect(leverage);
+        await this.setLeverageDirect(leverage, perpSymbol);
         logger.info('Leverage set via direct API', { leverage });
         return { ok: true, message: `Leverage ${leverage}x set via API` };
       } catch (directErr: any) {
@@ -112,23 +112,23 @@ export class BybitConnector {
     }
   }
 
-  private async setLeverageDirect(leverage: number): Promise<void> {
-    const bybitSymbol = 'BTCUSDT';
+  private toBybitSymbol(symbol: string): string {
+    return symbol.replace('/', '').replace(':USDT', '');
+  }
+
+  private async signedPost(
+    path: string,
+    bodyObj: Record<string, unknown>,
+  ): Promise<{ retCode: number; retMsg?: string }> {
     const timestamp = Date.now().toString();
     const recvWindow = '5000';
-    const body = JSON.stringify({
-      category: 'linear',
-      symbol: bybitSymbol,
-      buyLeverage: String(leverage),
-      sellLeverage: String(leverage),
-    });
-
+    const body = JSON.stringify(bodyObj);
     const apiKey = this.exchange.apiKey ?? '';
     const apiSecret = this.exchange.secret ?? '';
     const signStr = timestamp + apiKey + recvWindow + body;
     const sign = crypto.createHmac('sha256', apiSecret).update(signStr).digest('hex').toLowerCase();
 
-    const response = await fetch(`${this.config.bybit.env.restUrl}/v5/position/set-leverage`, {
+    const response = await fetch(`${this.config.bybit.env.restUrl}${path}`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -140,7 +140,17 @@ export class BybitConnector {
       body,
     });
 
-    const json = (await response.json()) as { retCode: number; retMsg?: string };
+    return (await response.json()) as { retCode: number; retMsg?: string };
+  }
+
+  private async setLeverageDirect(leverage: number, perpSymbol: string): Promise<void> {
+    const bybitSymbol = this.toBybitSymbol(perpSymbol);
+    const json = await this.signedPost('/v5/position/set-leverage', {
+      category: 'linear',
+      symbol: bybitSymbol,
+      buyLeverage: String(leverage),
+      sellLeverage: String(leverage),
+    });
     if (json.retCode !== 0 && json.retCode !== 110043) {
       throw new Error(`API error [${json.retCode}]: ${json.retMsg || JSON.stringify(json)}`);
     }
@@ -244,43 +254,21 @@ export class BybitConnector {
     takeProfitPrice: number,
     _side: 'BUY' | 'SELL',
   ): Promise<{ ok: boolean; message: string }> {
-    const bybitSymbol = 'BTCUSDT';
-    const timestamp = Date.now().toString();
-    const recvWindow = '5000';
-    const positionIdx = 0;
-
-    const body = JSON.stringify({
-      category: 'linear',
-      symbol: bybitSymbol,
-      stopLoss: String(stopLossPrice),
-      takeProfit: String(takeProfitPrice),
-      tpTriggerBy: 'LastPrice',
-      slTriggerBy: 'LastPrice',
-      tpslMode: 'Full',
-      tpOrderType: 'Market',
-      slOrderType: 'Market',
-      positionIdx,
-    });
-
-    const apiKey = this.exchange.apiKey ?? '';
-    const apiSecret = this.exchange.secret ?? '';
-    const signStr = timestamp + apiKey + recvWindow + body;
-    const sign = crypto.createHmac('sha256', apiSecret).update(signStr).digest('hex').toLowerCase();
-
+    const bybitSymbol = this.toBybitSymbol(symbol);
     try {
-      const response = await fetch(`${this.config.bybit.env.restUrl}/v5/position/trading-stop`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-BAPI-API-KEY': apiKey,
-          'X-BAPI-TIMESTAMP': timestamp,
-          'X-BAPI-SIGN': sign,
-          'X-BAPI-RECV-WINDOW': recvWindow,
-        },
-        body,
+      const json = await this.signedPost('/v5/position/trading-stop', {
+        category: 'linear',
+        symbol: bybitSymbol,
+        stopLoss: String(stopLossPrice),
+        takeProfit: String(takeProfitPrice),
+        tpTriggerBy: 'LastPrice',
+        slTriggerBy: 'LastPrice',
+        tpslMode: 'Full',
+        tpOrderType: 'Market',
+        slOrderType: 'Market',
+        positionIdx: 0,
       });
 
-      const json = (await response.json()) as { retCode: number; retMsg?: string };
       if (json.retCode !== 0) {
         throw new Error(
           `Trading stop API error [${json.retCode}]: ${json.retMsg || JSON.stringify(json)}`,

@@ -40,6 +40,11 @@ export class RiskManager {
   ): Promise<RiskEvaluation & { approvedSignal?: ApprovedTradeSignal }> {
     const balance = await this.fetchUsdtBalance();
     if (balance === null) {
+      logger.info('RISK CHECK', {
+        symbol: signal.symbol,
+        approved: false,
+        reason: 'unable to fetch balance',
+      });
       return { approved: false, reason: 'unable to fetch balance' };
     }
 
@@ -54,6 +59,7 @@ export class RiskManager {
     for (const check of checks) {
       if (!check.approved) {
         this.feed.push('RISK', `❌ Risk manager REJECTED — ${check.reason}`, signal.symbol);
+        logger.info('RISK CHECK', { symbol: signal.symbol, approved: false, reason: check.reason });
         return check;
       }
     }
@@ -64,6 +70,11 @@ export class RiskManager {
     const riskAmount = balance * this.config.maxRiskPerTrade;
 
     if (positionSize <= 0) {
+      logger.info('RISK CHECK', {
+        symbol: signal.symbol,
+        approved: false,
+        reason: 'position size is zero or negative',
+      });
       this.feed.push(
         'RISK',
         `❌ Risk manager REJECTED — position size zero or negative`,
@@ -74,6 +85,11 @@ export class RiskManager {
 
     const positionValueUsd = positionSize * entryPrice;
     if (positionValueUsd < this.config.minPositionSizeUsd) {
+      logger.info('RISK CHECK', {
+        symbol: signal.symbol,
+        approved: false,
+        reason: `position value below minimum`,
+      });
       this.feed.push(
         'RISK',
         `❌ Risk manager REJECTED — position value $${positionValueUsd.toFixed(4)} below minimum $${this.config.minPositionSizeUsd}`,
@@ -106,6 +122,15 @@ export class RiskManager {
       `✅ Risk manager: position size ${positionSize.toFixed(8)} ($${(positionSize * entryPrice).toFixed(2)}) based on ${(this.config.maxRiskPerTrade * 100).toFixed(0)}% risk, SL $${stopLoss.toFixed(2)}, TP $${takeProfit.toFixed(2)}`,
       signal.symbol,
     );
+
+    logger.info('RISK CHECK', {
+      symbol: signal.symbol,
+      approved: true,
+      direction: signal.type,
+      positionSize,
+      stopLoss,
+      takeProfit,
+    });
 
     return { approved: true, approvedSignal };
   }

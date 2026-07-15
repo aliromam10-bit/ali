@@ -60,14 +60,14 @@ export function macd(
   const slowEma = ema(values, slow);
   const offset = slow - fast;
   const macdLine: number[] = [];
-  for (let i = 0; i < fastEma.length && i + offset < slowEma.length; i++) {
-    macdLine.push(fastEma[i] - slowEma[i + offset]);
+  for (let i = offset; i < fastEma.length; i++) {
+    macdLine.push(fastEma[i] - slowEma[i - offset]);
   }
   const signalLine = ema(macdLine, signal);
   const histogram: number[] = [];
   const sigOffset = signal - 1;
-  for (let i = 0; i < macdLine.length && i + sigOffset < signalLine.length; i++) {
-    histogram.push(macdLine[i] - signalLine[i + sigOffset]);
+  for (let i = sigOffset; i < macdLine.length; i++) {
+    histogram.push(macdLine[i] - signalLine[i - sigOffset]);
   }
   return { macdLine, signalLine, histogram };
 }
@@ -177,10 +177,12 @@ export function atr(high: number[], low: number[], close: number[], period = 14)
 }
 
 export function obv(close: number[], volume: number[]): number[] {
-  const result: number[] = [volume[0]];
+  if (close.length === 0) return [];
+  const result: number[] = [volume[0] ?? 0];
   for (let i = 1; i < close.length; i++) {
-    if (close[i] > close[i - 1]) result.push(result[i - 1] + volume[i]);
-    else if (close[i] < close[i - 1]) result.push(result[i - 1] - volume[i]);
+    const vol = volume[i] ?? 0;
+    if (close[i] > close[i - 1]) result.push(result[i - 1] + vol);
+    else if (close[i] < close[i - 1]) result.push(result[i - 1] - vol);
     else result.push(result[i - 1]);
   }
   return result;

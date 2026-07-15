@@ -19,7 +19,7 @@ export const defaultRiskConfig: RiskConfig = {
   defaultTakeProfitPercent: 0.04,
   minConfidence: 0.3,
   minPositionSizeUsd: 0.5,
-  leverage: 1,
+  leverage: 5,
 };
 
 export interface RiskEvaluation {

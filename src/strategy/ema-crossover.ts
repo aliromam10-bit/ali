@@ -36,7 +36,7 @@ export class EmaCrossoverStrategy implements IStrategy {
         symbol,
         timestamp: Date.now(),
         strategy: this.name,
-        confidence: Math.min(Math.abs(currDiff) / longVal, 1),
+        confidence: Math.min(0.85, 0.6 + (Math.abs(currDiff) / longVal) * 50),
         metadata: { shortEma: shortVal, longEma: longVal, crossover: 'bullish' },
         reason: `fast EMA (${this.shortPeriod}) crossed above slow EMA (${this.longPeriod})`,
       };
@@ -48,7 +48,7 @@ export class EmaCrossoverStrategy implements IStrategy {
         symbol,
         timestamp: Date.now(),
         strategy: this.name,
-        confidence: Math.min(Math.abs(currDiff) / longVal, 1),
+        confidence: Math.min(0.85, 0.6 + (Math.abs(currDiff) / longVal) * 50),
         metadata: { shortEma: shortVal, longEma: longVal, crossover: 'bearish' },
         reason: `fast EMA (${this.shortPeriod}) crossed below slow EMA (${this.longPeriod})`,
       };

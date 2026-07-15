@@ -26,24 +26,32 @@ export class RsiMeanReversionStrategy implements IStrategy {
     const prevRsi = rsiValues[rsiValues.length - 2];
 
     if (prevRsi <= this.oversold && currentRsi > this.oversold) {
+      const confidence = Math.min(
+        1,
+        Math.max(0, 1 - (currentRsi - this.oversold) / (50 - this.oversold)),
+      );
       return {
         type: 'BUY',
         symbol,
         timestamp: Date.now(),
         strategy: this.name,
-        confidence: Math.min(1, Math.max(0, 1 - currentRsi / this.oversold) * 3),
+        confidence,
         metadata: { rsi: currentRsi, threshold: this.oversold, regime: 'oversold' },
         reason: `RSI crossed above oversold (was ${prevRsi.toFixed(1)}, now ${currentRsi.toFixed(1)})`,
       };
     }
 
     if (prevRsi >= this.overbought && currentRsi < this.overbought) {
+      const confidence = Math.min(
+        1,
+        Math.max(0, 1 - (this.overbought - currentRsi) / (this.overbought - 50)),
+      );
       return {
         type: 'SELL',
         symbol,
         timestamp: Date.now(),
         strategy: this.name,
-        confidence: Math.min(1, Math.max(0, currentRsi / this.overbought - 1) * 3),
+        confidence,
         metadata: { rsi: currentRsi, threshold: this.overbought, regime: 'overbought' },
         reason: `RSI crossed below overbought (was ${prevRsi.toFixed(1)}, now ${currentRsi.toFixed(1)})`,
       };

@@ -34,8 +34,7 @@ export type ManipulationType =
   | 'pump_and_dump'
   | 'stop_hunting'
   | 'spread_widening'
-  | 'funding_rate_spike'
-  | 'cross_exchange_divergence';
+  | 'funding_rate_spike';
 
 export type Severity = 'low' | 'medium' | 'high';
 

@@ -32,7 +32,7 @@ export class RocMomentumStrategy implements IStrategy {
         symbol,
         timestamp: Date.now(),
         strategy: this.name,
-        confidence: Math.min(Math.abs(currentRoc) / 20, 1),
+        confidence: Math.min(Math.abs(currentRoc) / 3, 1),
         metadata: { roc: currentRoc, signal: currentSignal, turning: 'up' },
         reason: `ROC turned positive (${currentRoc.toFixed(1)}%), upward momentum`,
       };
@@ -43,7 +43,7 @@ export class RocMomentumStrategy implements IStrategy {
         symbol,
         timestamp: Date.now(),
         strategy: this.name,
-        confidence: Math.min(Math.abs(currentRoc) / 20, 1),
+        confidence: Math.min(Math.abs(currentRoc) / 3, 1),
         metadata: { roc: currentRoc, signal: currentSignal, turning: 'down' },
         reason: `ROC turned negative (${currentRoc.toFixed(1)}%), downward momentum`,
       };

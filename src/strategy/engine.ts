@@ -107,6 +107,7 @@ export class StrategyEngine {
     let buyScore = 0;
     let sellScore = 0;
     let totalWeight = 0;
+    let holdWeight = 0;
 
     for (const { strategy, signal } of results) {
       const baseWeight = this.weightMap.get(strategy) ?? 1;
@@ -114,6 +115,7 @@ export class StrategyEngine {
       totalWeight += weight;
 
       if (!signal || signal.type === 'HOLD') {
+        holdWeight += weight;
         votes.push({ strategy, weight, signal, score: 0 });
         if (signal) {
           const reason = signal.reason || `confidence ${(signal.confidence * 100).toFixed(0)}%`;
@@ -146,8 +148,9 @@ export class StrategyEngine {
     }
 
     const threshold = this.config.consensusThreshold;
-    const normalizedBuy = totalWeight > 0 ? buyScore / totalWeight : 0;
-    const normalizedSell = totalWeight > 0 ? sellScore / totalWeight : 0;
+    const votingWeight = totalWeight - holdWeight;
+    const normalizedBuy = votingWeight > 0 ? buyScore / votingWeight : 0;
+    const normalizedSell = votingWeight > 0 ? sellScore / votingWeight : 0;
 
     let finalSignal: TradeSignal | null = null;
 
@@ -231,6 +234,7 @@ export class StrategyEngine {
       timestamp: Date.now(),
       strategy: 'engine_vote',
       confidence: normalizedScore,
+      id: `${this.symbol}:${type}:${Date.now()}:${Math.random().toString(36).slice(2, 10)}`,
       metadata: {
         agreement: contributing.length,
         totalStrategies: this.strategies.length,
@@ -282,9 +286,5 @@ export class StrategyEngine {
 
   getStrategyPerformances(): StrategyPerformance[] {
     return [...this.strategyPerformances.values()].sort((a, b) => b.weight - a.weight);
-  }
-
-  getLatestVoteResult(): VoteResult | null {
-    return null;
   }
 }

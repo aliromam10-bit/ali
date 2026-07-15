@@ -6,12 +6,12 @@ import { WebSocketServer, WebSocket } from 'ws';
 import { type BybitConnector } from '../exchange';
 import { type MarketDataModule } from '../data';
 import { type StrategyEngine } from '../strategy/engine';
-import { type RiskManager } from '../risk';
-import { type TradeRecord } from '../risk/types';
+import { type RiskManager, computeStopLossPrice, computeTakeProfitPrice } from '../risk';
+import { type TradeRecord, type ApprovedTradeSignal } from '../risk/types';
 import { type OrderExecutor } from '../execution';
+import { TradeGuard } from '../trade/guard';
 import { type TradeSignal, type StrategyAuditRecord } from '../strategy/types';
 import { type ManipulationReport, type RawCandle } from '../data/types';
-import { toRawCandle } from '../data';
 import { logger } from '../utils';
 import { ReasoningFeed } from '../reasoning/feed';
 import { BybitRealtime } from '../data/realtime';
@@ -39,7 +39,6 @@ interface BalanceData {
   marginBalance: number;
   availableBalance: number;
   usedMargin: number;
-  freeMargin: number;
   unrealizedPnl: number;
   realizedPnl: number;
 }
@@ -109,6 +108,7 @@ export class DashboardServer {
   private readonly connector: BybitConnector;
   private readonly riskManager: RiskManager;
   private readonly executor: OrderExecutor;
+  private readonly guard: TradeGuard;
   private port: number;
   private realtime: BybitRealtime;
   private marketDataModule: MarketDataModule | null = null;
@@ -120,11 +120,7 @@ export class DashboardServer {
   private balanceFetching = false;
 
   private ticker: any = null;
-  private orderBookBids: { price: number; amount: number }[] = [];
-  private orderBookAsks: { price: number; amount: number }[] = [];
   private recentTrades: { price: number; amount: number; side: string; timestamp: number }[] = [];
-  private cachedCandles: RawCandle[] = [];
-  private candleTimestamps = new Set<number>();
   private candlesByTF: Map<string, RawCandle[]> = new Map();
 
   private balance: BalanceData = {
@@ -133,14 +129,12 @@ export class DashboardServer {
     marginBalance: 0,
     availableBalance: 0,
     usedMargin: 0,
-    freeMargin: 0,
     unrealizedPnl: 0,
     realizedPnl: 0,
   };
   private cachedIndicators: AIAnalysis = this.emptyAI();
   private openPositions: TradeRecord[] = [];
   private dailyPnl = 0;
-  private dailyPnlHistory: { time: number; value: number }[] = [];
   private recentSignals: TradeSignal[] = [];
   private latestAuditRecord: StrategyAuditRecord | null = null;
   private latestManipulationReport: ManipulationReport | null = null;
@@ -172,7 +166,6 @@ export class DashboardServer {
   private startTime = Date.now();
   private lastCpuTime: number = 0;
   private lastCpuMeasuredAt: number = Date.now();
-  private killSwitchActive = false;
   private strategyPerformances: StrategyPerformance[] = [];
   private tradeResults: TradeResult[] = [];
 
@@ -182,10 +175,12 @@ export class DashboardServer {
     executor: OrderExecutor,
     envConfig: BybitEnvConfig,
     port = 3000,
+    guard: TradeGuard = new TradeGuard(),
   ) {
     this.connector = connector;
     this.riskManager = riskManager;
     this.executor = executor;
+    this.guard = guard;
     this.port = port;
 
     this.realtime = new BybitRealtime(
@@ -195,7 +190,17 @@ export class DashboardServer {
     );
 
     this.app = express();
-    this.app.use(express.json({ limit: '100kb' }));
+    this.app.use((req, res, next) => {
+      express.json({ limit: '100kb' })(req, res, (err?: unknown) => {
+        if (err) {
+          logger.warn('Invalid JSON body received, ignoring', {
+            error: (err as Error).message,
+          });
+          (req as unknown as { body: unknown }).body = {};
+        }
+        next();
+      });
+    });
 
     const publicDirs = [
       path.join(__dirname, 'public'),
@@ -209,11 +214,7 @@ export class DashboardServer {
       }
     }
 
-    this.app.get('/api/status', (_req, res) => this.handleStatus(res));
     this.app.post('/api/trade', (req, res) => this.handleTrade(req, res));
-    this.app.post('/api/kill-switch', (_req, res) => this.handleKillSwitch(res));
-    this.app.get('/api/candles', (req, res) => this.handleCandles(req, res));
-    this.app.get('/api/history', (req, res) => this.handleHistory(req, res));
 
     this.createServer();
   }
@@ -263,8 +264,6 @@ export class DashboardServer {
 
   setDailyPnl(pnl: number): void {
     this.dailyPnl = pnl;
-    this.dailyPnlHistory.push({ time: Date.now(), value: pnl });
-    if (this.dailyPnlHistory.length > 500) this.dailyPnlHistory = this.dailyPnlHistory.slice(-500);
   }
 
   start(maxPort = this.port + 100): Promise<number> {
@@ -337,7 +336,6 @@ export class DashboardServer {
             marginBalance: Number(acct.totalMarginBalance) || 0,
             availableBalance: Number(acct.totalAvailableBalance) || 0,
             usedMargin: Number(acct.totalUsedMargin) || 0,
-            freeMargin: Number(acct.totalAvailableBalance) || 0,
             unrealizedPnl: Number(acct.unrealisedPnl || acct.unrealizedPnl) || 0,
             realizedPnl: Number(acct.cumulativeRealisedPnl || acct.cumRealisedPnl) || 0,
           };
@@ -368,10 +366,6 @@ export class DashboardServer {
       }
     });
     this.realtime.on('kline', (k: any) => this.handleKline(k));
-    this.realtime.on('orderbook', (ob: any) => {
-      this.orderBookBids = (ob.bids || []).slice(0, 15);
-      this.orderBookAsks = (ob.asks || []).slice(0, 15);
-    });
     this.realtime.on('trade', (t: any) => {
       this.recentTrades.unshift({
         price: t.price,
@@ -392,7 +386,6 @@ export class DashboardServer {
     ['1', '3', '5', '15', '30', '60', '240', 'D'].forEach((tf) =>
       this.realtime.subscribeKline('BTCUSDT', tf),
     );
-    this.realtime.subscribeOrderBook('BTCUSDT');
     this.realtime.subscribeTrades('BTCUSDT');
     this.realtime.subscribePositions();
     this.realtime.subscribeWallet();
@@ -429,40 +422,10 @@ export class DashboardServer {
       });
       if (arr.length > MAX_CANDLES) arr.shift();
     }
-
-    if (tf === '1') {
-      if (this.candleTimestamps.has(ts)) {
-        const idx = this.cachedCandles.findIndex((c) => c.timestamp === ts);
-        if (idx >= 0) {
-          this.cachedCandles[idx] = {
-            timestamp: ts,
-            open: k.open,
-            high: Math.max(this.cachedCandles[idx].high, k.high),
-            low: Math.min(this.cachedCandles[idx].low, k.low),
-            close: k.close,
-            volume: k.volume,
-          };
-        }
-      } else {
-        this.cachedCandles.push({
-          timestamp: ts,
-          open: k.open,
-          high: k.high,
-          low: k.low,
-          close: k.close,
-          volume: k.volume,
-        });
-        this.candleTimestamps.add(ts);
-        if (this.cachedCandles.length > MAX_CANDLES) {
-          const r = this.cachedCandles.shift();
-          if (r) this.candleTimestamps.delete(r.timestamp);
-        }
-      }
-    }
   }
 
   private computeAI(): void {
-    const candles = this.cachedCandles;
+    const candles = this.candlesByTF.get('1') ?? [];
     if (candles.length < 30) return;
 
     const closes = candles.map((c) => c.close);
@@ -521,6 +484,10 @@ export class DashboardServer {
     if (obvLast > obvPrev) buyScore += 10;
     else if (obvLast < obvPrev) sellScore += 10;
 
+    let orderFlow = 'neutral';
+    if (obvLast > obvPrev * 1.1) orderFlow = 'buying pressure';
+    else if (obvLast < obvPrev * 0.9) orderFlow = 'selling pressure';
+
     const total = buyScore + sellScore;
     const buyProb = total > 0 ? +(buyScore / total).toFixed(4) : 0.33;
     const sellProb = total > 0 ? +(sellScore / total).toFixed(4) : 0.33;
@@ -531,8 +498,9 @@ export class DashboardServer {
     else if (sellProb > 0.55) trend = 'bearish';
 
     const lastAtr = atrVals.length > 0 ? atrVals[atrVals.length - 1] : null;
+    const totalVol = volumes.reduce((s, v) => s + v, 0) || 1;
     const vwap =
-      volumes.reduce((s, v, i) => s + closes[i] * v, 0) / volumes.reduce((s, v) => s + v, 0) ||
+      volumes.reduce((s, v, i) => s + ((highs[i] + lows[i] + closes[i]) / 3) * v, 0) / totalVol ||
       null;
 
     const support = Math.min(...lows.slice(-20));
@@ -553,10 +521,6 @@ export class DashboardServer {
     const lastVol = volumes[volumes.length - 1];
     if (lastVol > avgVol * 2) volumeAnalysis = 'high volume';
     else if (lastVol < avgVol * 0.5) volumeAnalysis = 'low volume';
-
-    let orderFlow = 'neutral';
-    if (obvLast > obvPrev * 1.1) orderFlow = 'buying pressure';
-    else if (obvLast < obvPrev * 0.9) orderFlow = 'selling pressure';
 
     this.cachedIndicators = {
       trend,
@@ -628,10 +592,6 @@ export class DashboardServer {
     const mid = (bid + ask) / 2 || 1;
     const spreadPct = (spread / mid) * 100;
 
-    const bidDepth = this.orderBookBids.reduce((s, l) => s + l.amount, 0);
-    const askDepth = this.orderBookAsks.reduce((s, l) => s + l.amount, 0);
-    const bidAskRatio = askDepth > 0 ? +(bidDepth / askDepth).toFixed(4) : 1;
-
     const leverage = this.riskManager.getConfig().leverage || 1;
     const positions = this.openPositions.map((p) => {
       const curPx = price || p.entryPrice;
@@ -667,11 +627,6 @@ export class DashboardServer {
           volumeDelta: 0,
           openInterest: 0,
           liquidations: 0,
-          bidDepth,
-          askDepth,
-          bidAskRatio,
-          orderBookBids: this.orderBookBids,
-          orderBookAsks: this.orderBookAsks,
           recentTrades: this.recentTrades.slice(0, 20),
           high24h: tk?.high24h || 0,
           low24h: tk?.low24h || 0,
@@ -683,7 +638,6 @@ export class DashboardServer {
           marginBalance: this.balance.marginBalance,
           totalEquity: this.balance.totalEquity,
           usedMargin: this.balance.usedMargin,
-          freeMargin: this.balance.freeMargin,
           unrealizedPnl: this.balance.unrealizedPnl,
           realizedPnl: this.balance.realizedPnl,
           dailyPnl: this.dailyPnl,
@@ -693,14 +647,10 @@ export class DashboardServer {
         risk: this.riskPanel,
         system: {
           ...this.systemData,
-          botStatus: this.killSwitchActive ? 'killed' : this.systemData.botStatus,
+          botStatus: this.systemData.botStatus,
         },
         execution: this.executionPanel,
         tradeHistory: this.recentSignals.slice(0, 20),
-        candles1m: this.cachedCandles.slice(-100),
-        candles: Object.fromEntries(
-          Array.from(this.candlesByTF.entries()).map(([tf, c]) => [tf, c.slice(-100)]),
-        ),
         logs: (() => {
           const all = ReasoningFeed.getInstance().getMessages();
           return {
@@ -744,11 +694,6 @@ export class DashboardServer {
     ws.on('close', () => {});
   }
 
-  private async handleStatus(res: express.Response): Promise<void> {
-    const p = this.collectPayload();
-    res.json(p.data);
-  }
-
   private async handleTrade(req: express.Request, res: express.Response): Promise<void> {
     logger.info('BUY/SELL endpoint hit', {
       method: req.method,
@@ -760,7 +705,7 @@ export class DashboardServer {
     const tradeType = type || 'market';
     const tradeAmount = Number(amount);
     const symbol = 'BTC/USDT:USDT';
-    logger.info('Order request:', {
+    logger.info('ORDER REQUEST (one-click)', {
       side: tradeSide,
       amount: tradeAmount,
       symbol,
@@ -772,8 +717,19 @@ export class DashboardServer {
       return;
     }
 
-    if (this.killSwitchActive) {
-      res.status(403).json({ success: false, message: 'Kill switch active' });
+    const gate = this.guard.canPlaceOrder(symbol);
+    if (!gate.allowed) {
+      logger.warn('One-click trade rejected by guard', {
+        symbol,
+        side: tradeSide,
+        reason: gate.reason,
+      });
+      ReasoningFeed.getInstance().push(
+        'EXECUTION',
+        `⚠️ One-click ${tradeSide} ${symbol} blocked — ${gate.reason}`,
+        symbol,
+      );
+      res.status(429).json({ success: false, message: gate.reason ?? 'trade blocked' });
       return;
     }
 
@@ -801,10 +757,13 @@ export class DashboardServer {
           symbol,
         );
 
+        const entryPrice =
+          this.ticker?.lastPrice || this.realtime.getLatestTicker('BTCUSDT')?.lastPrice || 0;
+
         const tradeRecord: TradeRecord = {
           symbol,
           side: tradeSide as 'BUY' | 'SELL',
-          entryPrice: this.ticker?.lastPrice || 0,
+          entryPrice,
           positionSize: tradeAmount,
           stopLoss: 0,
           takeProfit: 0,
@@ -812,6 +771,36 @@ export class DashboardServer {
         };
         this.riskManager.openPosition(tradeRecord);
         this.openPositions = this.riskManager.getOpenPositions();
+
+        if (entryPrice > 0) {
+          const stopLoss = computeStopLossPrice(
+            tradeSide,
+            entryPrice,
+            this.riskManager.getConfig().defaultStopLossPercent,
+          );
+          const takeProfit = computeTakeProfitPrice(tradeSide, entryPrice, stopLoss);
+          tradeRecord.stopLoss = stopLoss;
+          tradeRecord.takeProfit = takeProfit;
+
+          await this.executor.placeProtectiveOrders(
+            {
+              type: tradeSide as 'BUY' | 'SELL',
+              symbol,
+              timestamp: Date.now(),
+              strategy: 'manual',
+              confidence: 1,
+              id: `manual:${symbol}:${Date.now()}:${Math.random().toString(36).slice(2, 10)}`,
+              metadata: {},
+              positionSize: tradeAmount,
+              stopLoss,
+              takeProfit,
+              riskAmount: 0,
+            } as ApprovedTradeSignal,
+            tradeAmount,
+          );
+        } else {
+          logger.warn('Manual trade: ticker price unavailable, SL/TP not placed', { symbol });
+        }
 
         res.json({ success: true, message: `${tradeSide} ${tradeAmount} BTC executed` });
       } else {
@@ -834,67 +823,6 @@ export class DashboardServer {
       );
       res.status(500).json({ success: false, message: (err as Error).message });
     }
-  }
-
-  private async handleKillSwitch(res: express.Response): Promise<void> {
-    this.killSwitchActive = true;
-    this.executor.killSwitch();
-
-    try {
-      await this.executor.cancelAllOpenOrders();
-      ReasoningFeed.getInstance().push('EXECUTION', '⛔ KILL SWITCH: All orders cancelled', 'ALL');
-    } catch {
-      /* ok */
-    }
-
-    try {
-      for (const pos of this.openPositions) {
-        const closeSide = pos.side === 'BUY' ? 'SELL' : 'BUY';
-        const result = await this.executor.manualMarketOrder(
-          pos.symbol,
-          closeSide,
-          pos.positionSize,
-        );
-        if (result.success) {
-          ReasoningFeed.getInstance().push(
-            'EXECUTION',
-            `⛔ KILL SWITCH: Position closed ${pos.side} ${pos.positionSize} ${pos.symbol}`,
-            pos.symbol,
-          );
-        }
-      }
-      this.openPositions = [];
-    } catch {
-      /* ok */
-    }
-
-    this.systemData.botStatus = 'killed';
-    ReasoningFeed.getInstance().push(
-      'SYSTEM',
-      '⛔ KILL SWITCH ACTIVATED — All positions closed, all orders cancelled',
-    );
-
-    res.json({
-      success: true,
-      message: 'Kill switch activated — all positions closed, all orders cancelled',
-    });
-  }
-
-  private async handleCandles(req: express.Request, res: express.Response): Promise<void> {
-    try {
-      const timeframe = (req.query.timeframe as string) || '1m';
-      const symbol = 'BTC/USDT:USDT';
-      const limit = parseInt(req.query.limit as string) || 100;
-      const raw = await this.connector.fetchOHLCV(symbol, timeframe, limit);
-      const candles = raw.map(toRawCandle);
-      res.json({ success: true, candles, timeframe });
-    } catch (err) {
-      res.status(500).json({ success: false, message: (err as Error).message });
-    }
-  }
-
-  private handleHistory(_req: express.Request, res: express.Response): void {
-    res.json({ dailyPnl: this.dailyPnlHistory });
   }
 
   private emptyAI(): AIAnalysis {

@@ -15,7 +15,7 @@ export interface AppConfig {
 
 export function loadConfig(): AppConfig {
   const env = getEnvConfig();
-  const leverage = Math.max(1, Number(process.env.BYBIT_LEVERAGE ?? '1'));
+  const leverage = Math.max(1, Number(process.env.BYBIT_LEVERAGE ?? '5'));
   return {
     bybit: {
       apiKey: process.env.BYBIT_API_KEY ?? '',

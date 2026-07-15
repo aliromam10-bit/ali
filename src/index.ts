@@ -25,6 +25,7 @@ import { MultiTimeframeConfirmationStrategy } from './strategy/multi-timeframe';
 import { RiskManager } from './risk';
 import { OrderExecutor } from './execution';
 import { DashboardServer } from './dashboard';
+import { TradeGuard } from './trade/guard';
 
 dotenv.config();
 
@@ -54,8 +55,16 @@ async function main() {
   const connector = new BybitConnector(config);
   const marketData = new MarketDataModule('BTC/USDT:USDT', connector, tradingConfig);
   const riskManager = new RiskManager(connector, riskConfig);
-  const executor = new OrderExecutor(connector);
-  const dashboard = new DashboardServer(connector, riskManager, executor, config.bybit.env, 3000);
+  const tradeGuard = new TradeGuard();
+  const executor = new OrderExecutor(connector, undefined, tradeGuard);
+  const dashboard = new DashboardServer(
+    connector,
+    riskManager,
+    executor,
+    config.bybit.env,
+    3000,
+    tradeGuard,
+  );
 
   const strategies = [
     new EmaCrossoverStrategy(),
@@ -115,6 +124,12 @@ async function main() {
 
   const rt = dashboard.getRealtime();
   rt.on('sl_tp_hit', (hit: any) => {
+    const notifyKey = `sl_tp:${hit.symbol}:${hit.orderId || hit.stopOrderType}`;
+    if (!tradeGuard.shouldNotify(notifyKey)) {
+      logger.debug('Duplicate sl_tp_hit event ignored', { notifyKey });
+      return;
+    }
+
     const positions = riskManager.getOpenPositions();
     const match = positions.find((p) => p.symbol.includes(hit.symbol.replace('USDT', '')));
     if (!match) return;
@@ -126,6 +141,7 @@ async function main() {
 
     const exitReason = hit.stopOrderType === 'StopLoss' ? 'stop_loss' : 'take_profit';
     riskManager.closePosition(match.symbol, rawPnl);
+    tradeGuard.closePosition(match.symbol);
     dashboard.setOpenPositions(riskManager.getOpenPositions());
     dashboard.setDailyPnl(riskManager.getDailyPnl());
 
@@ -139,7 +155,7 @@ async function main() {
       exitReason,
     );
 
-    logger.info('Position closed via WebSocket', {
+    logger.info('POSITION CLOSED', {
       symbol: match.symbol,
       reason: exitReason,
       pnl: rawPnl,
@@ -152,12 +168,19 @@ async function main() {
   });
 
   rt.on('position_closed', (evt: any) => {
+    const notifyKey = `position_closed:${evt.symbol}`;
+    if (!tradeGuard.shouldNotify(notifyKey)) {
+      logger.debug('Duplicate position_closed event ignored', { notifyKey });
+      return;
+    }
+
     const positions = riskManager.getOpenPositions();
     const match = positions.find((p) => p.symbol.includes(evt.symbol.replace('USDT', '')));
     if (!match) return;
 
     const currentPrice = dashboard.getRealtime().getLatestTicker('BTCUSDT')?.lastPrice ?? 0;
     riskManager.closePosition(match.symbol, 0);
+    tradeGuard.closePosition(match.symbol);
     dashboard.setOpenPositions(riskManager.getOpenPositions());
     dashboard.setDailyPnl(riskManager.getDailyPnl());
 
@@ -171,8 +194,9 @@ async function main() {
       'manual_close',
     );
 
-    logger.warn('Position closed via WebSocket (likely manual)', {
+    logger.info('POSITION CLOSED', {
       symbol: match.symbol,
+      reason: 'manual_close',
     });
     ReasoningFeed.getInstance().push(
       'EXECUTION',
@@ -182,6 +206,12 @@ async function main() {
   });
 
   rt.on('liquidation', (evt: any) => {
+    const notifyKey = `liquidation:${evt.symbol}`;
+    if (!tradeGuard.shouldNotify(notifyKey)) {
+      logger.debug('Duplicate liquidation event ignored', { notifyKey });
+      return;
+    }
+
     const match = riskManager
       .getOpenPositions()
       .find((p) => p.symbol.includes((evt.symbol || '').replace('USDT', '')));
@@ -189,6 +219,7 @@ async function main() {
 
     const currentPrice = dashboard.getRealtime().getLatestTicker('BTCUSDT')?.lastPrice ?? 0;
     riskManager.closePosition(match.symbol, 0);
+    tradeGuard.closePosition(match.symbol);
     dashboard.setOpenPositions(riskManager.getOpenPositions());
     dashboard.setDailyPnl(riskManager.getDailyPnl());
 
@@ -323,7 +354,15 @@ async function main() {
             dashboard.setOpenPositions(riskManager.getOpenPositions());
             dashboard.setDailyPnl(riskManager.getDailyPnl());
 
-            logger.info('Position opened', { tradeRecord });
+            logger.info('POSITION OPENED', {
+              symbol: tradeRecord.symbol,
+              side: tradeRecord.side,
+              entryPrice: tradeRecord.entryPrice,
+              positionSize: tradeRecord.positionSize,
+              stopLoss: tradeRecord.stopLoss,
+              takeProfit: tradeRecord.takeProfit,
+              orderId: fillReport.chunks[0]?.orderId,
+            });
           } else {
             ReasoningFeed.getInstance().push(
               'EXECUTION',

@@ -7,7 +7,6 @@ export class ReasoningFeed {
   private messages: FeedMessage[] = [];
   private nextId = 1;
   private readonly maxMessages = 200;
-  private listeners: Set<Listener> = new Set();
 
   static getInstance(): ReasoningFeed {
     if (!ReasoningFeed.instance) {
@@ -28,33 +27,10 @@ export class ReasoningFeed {
     if (this.messages.length > this.maxMessages) {
       this.messages.splice(0, this.messages.length - this.maxMessages);
     }
-    for (const listener of this.listeners) {
-      try {
-        listener(msg);
-      } catch {
-        /* ignore */
-      }
-    }
     return msg;
   }
 
   getMessages(): FeedMessage[] {
     return [...this.messages];
-  }
-
-  getRecent(count: number): FeedMessage[] {
-    return this.messages.slice(-count);
-  }
-
-  onMessage(listener: Listener): () => void {
-    this.listeners.add(listener);
-    return () => {
-      this.listeners.delete(listener);
-    };
-  }
-
-  clear(): void {
-    this.messages = [];
-    this.nextId = 1;
   }
 }

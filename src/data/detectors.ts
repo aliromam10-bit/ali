@@ -171,20 +171,6 @@ export async function runManipulationChecks(
     logger.warn('Funding rate check failed', { error: (e as Error).message });
     feed.push('MANIPULATION', `⚠ Funding rate check failed`, symbol);
   }
-  try {
-    const crossScore = await detectCrossExchangeDivergence(symbol, config, ctx.demo);
-    if (crossScore) {
-      confidenceScores.push(crossScore);
-      feed.push(
-        'MANIPULATION',
-        `⚠ Cross-exchange divergence: ${crossScore.reason} — confidence ${crossScore.score}`,
-        symbol,
-      );
-    }
-  } catch (e) {
-    logger.warn('Cross-exchange divergence check failed', { error: (e as Error).message });
-    feed.push('MANIPULATION', `⚠ Cross-exchange divergence check failed`, symbol);
-  }
 
   const combinedRiskScore = confidenceScores.reduce((s, c) => s + c.score, 0);
   const pass = combinedRiskScore <= config.manipulationSafetyThreshold;
@@ -414,7 +400,7 @@ export function detectPumpAndDump(
 export function detectStopHunting(
   ctx: DetectorContext,
   candles: RawCandle[],
-  _config: TradingConfig,
+  config: TradingConfig,
 ): ManipulationFlag[] {
   const flags: ManipulationFlag[] = [];
   if (candles.length < 5) return flags;
@@ -427,13 +413,14 @@ export function detectStopHunting(
   if (candleBody === 0) return flags;
   const bodyPercent = candleBody / (current.high - current.low || 1);
   const wickPercent = Math.max(lowerWick, upperWick) / candleBody;
-  if (wickPercent > 5 && bodyPercent < 0.3) {
+  const wickThreshold = config.manipulation.stopHuntingWickPercent;
+  if (wickPercent > wickThreshold && bodyPercent < 0.3) {
     const recentLows = Math.min(...candles.slice(-10).map((c) => c.low));
     const nearSupport = Math.abs(current.low - recentLows) / (current.high - current.low || 1) < 2;
     const wickBelow = lowerWick > upperWick && current.close > (current.high + current.low) / 2;
-    if ((nearSupport && wickBelow) || wickPercent > 10) {
+    if ((nearSupport && wickBelow) || wickPercent > wickThreshold * 2) {
       flags.push(
-        makeFlag('stop_hunting', wickPercent > 10 ? 'high' : 'medium', ctx, {
+        makeFlag('stop_hunting', wickPercent > wickThreshold * 2 ? 'high' : 'medium', ctx, {
           lowerWick,
           upperWick,
           wickRatio: +wickPercent.toFixed(1),
@@ -510,52 +497,6 @@ export async function detectFundingRateSpike(
     }
   } catch (e) {
     logger.warn('Funding rate detection error', { error: (e as Error).message });
-  }
-  return null;
-}
-
-export async function detectCrossExchangeDivergence(
-  symbol: string,
-  config: TradingConfig,
-  demo: boolean,
-): Promise<{ detector: string; score: number; reason: string } | null> {
-  if (!config.manipulation.referenceExchange) return null;
-  try {
-    let refExchange = exchangeCache.get('ref_' + config.manipulation.referenceExchange);
-    if (!refExchange) {
-      refExchange = new (ccxt as any)[config.manipulation.referenceExchange]({
-        enableRateLimit: true,
-      });
-      exchangeCache.set('ref_' + config.manipulation.referenceExchange, refExchange);
-    }
-    let primaryEx = exchangeCache.get('bybit_cross');
-    if (!primaryEx) {
-      primaryEx = new ccxt.bybit({
-        enableRateLimit: true,
-        options: { defaultType: 'swap' },
-      });
-      if (demo && typeof (primaryEx as any).enableDemoTrading === 'function') {
-        (primaryEx as any).enableDemoTrading(true);
-      }
-      exchangeCache.set('bybit_cross', primaryEx);
-    }
-    const [primaryTicker, refTicker] = await Promise.all([
-      primaryEx.fetchTicker(symbol),
-      refExchange.fetchTicker(symbol),
-    ]);
-    const primaryPrice = primaryTicker.last ?? primaryTicker.close;
-    const refPrice = refTicker.last ?? refTicker.close;
-    if (!primaryPrice || !refPrice || refPrice === 0) return null;
-    const divergence = Math.abs(primaryPrice - refPrice) / refPrice;
-    if (divergence > config.manipulation.crossExchangeDivergencePercent) {
-      return {
-        detector: 'cross_exchange_divergence',
-        score: 55,
-        reason: `${(divergence * 100).toFixed(3)}% divergence from ${config.manipulation.referenceExchange}`,
-      };
-    }
-  } catch (e) {
-    logger.warn('Cross-exchange divergence detection error', { error: (e as Error).message });
   }
   return null;
 }
