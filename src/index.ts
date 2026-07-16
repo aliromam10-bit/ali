@@ -1,5 +1,5 @@
 import './env-loader';
-import { logger } from './utils';
+import { logger, computePnl } from './utils';
 import { ReasoningFeed } from './reasoning/feed';
 import { loadConfig } from './config';
 import { loadSettings, saveSettings } from './config/settings';
@@ -98,6 +98,64 @@ async function main() {
   const portfolio = new PortfolioManager(riskManager);
   const telegram = new TelegramNotifier(config.telegram.botToken, config.telegram.chatId);
   const positionMonitor = new PositionMonitor(connector, riskManager);
+
+  // Report scheduling
+  let lastDailyReport = '';
+  let lastWeeklyReport = '';
+  const reportInterval = setInterval(
+    async () => {
+      const today = new Date().toISOString().slice(0, 10);
+      const weekStart = new Date();
+      weekStart.setDate(weekStart.getDate() - weekStart.getDay());
+      const weekStr = weekStart.toISOString().slice(0, 10);
+
+      if (lastDailyReport !== today) {
+        lastDailyReport = today;
+        const trades = engine.getTradeResults();
+        const recent = trades.filter((t) => {
+          const d = new Date(t.exitTime);
+          return d.toISOString().slice(0, 10) === today;
+        });
+        const wins = recent.filter((t) => t.pnl > 0).length;
+        const losses = recent.filter((t) => t.pnl < 0).length;
+        const totalPnl = recent.reduce((s, t) => s + t.pnl, 0);
+        const winRate = recent.length > 0 ? ((wins / recent.length) * 100).toFixed(0) : 'N/A';
+        const lines = [
+          `Date: ${today}`,
+          `Trades: ${recent.length}`,
+          `Wins: ${wins} | Losses: ${losses}`,
+          `Win Rate: ${winRate}%`,
+          `Total PnL: ${totalPnl >= 0 ? '+' : ''}$${totalPnl.toFixed(2)}`,
+          `Open Positions: ${riskManager.getOpenPositions().length}`,
+        ];
+        telegram.dailyReport(lines);
+      }
+
+      if (lastWeeklyReport !== weekStr) {
+        lastWeeklyReport = weekStr;
+        const trades = engine.getTradeResults();
+        const weekTrades = trades.filter((t) => {
+          const d = new Date(t.exitTime);
+          return d.toISOString().slice(0, 10) >= weekStr;
+        });
+        const wins = weekTrades.filter((t) => t.pnl > 0).length;
+        const losses = weekTrades.filter((t) => t.pnl < 0).length;
+        const totalPnl = weekTrades.reduce((s, t) => s + t.pnl, 0);
+        const winRate =
+          weekTrades.length > 0 ? ((wins / weekTrades.length) * 100).toFixed(0) : 'N/A';
+        const lines = [
+          `Week: ${weekStr}`,
+          `Trades: ${weekTrades.length}`,
+          `Wins: ${wins} | Losses: ${losses}`,
+          `Win Rate: ${winRate}%`,
+          `Total PnL: ${totalPnl >= 0 ? '+' : ''}$${totalPnl.toFixed(2)}`,
+          `Open Positions: ${riskManager.getOpenPositions().length}`,
+        ];
+        telegram.weeklyReport(lines);
+      }
+    },
+    60 * 60 * 1000,
+  ); // Check every hour
 
   const strategies = [
     new EmaCrossoverStrategy(),
@@ -282,10 +340,7 @@ async function main() {
     );
     if (!match) return;
 
-    const isLong = match.side === 'BUY';
-    const rawPnl = isLong
-      ? (hit.fillPrice - match.entryPrice) * match.positionSize
-      : (match.entryPrice - hit.fillPrice) * match.positionSize;
+    const rawPnl = computePnl(match.side, match.entryPrice, hit.fillPrice, match.positionSize);
 
     const exitReason = hit.stopOrderType === 'StopLoss' ? 'stop_loss' : 'take_profit';
     riskManager.closePosition(match.symbol, rawPnl);
@@ -738,6 +793,7 @@ async function main() {
     if (pollTimer) clearTimeout(pollTimer);
     if (connectRetry) clearInterval(connectRetry);
     clearInterval(staleCheckInterval);
+    clearInterval(reportInterval);
 
     scanner.stop();
     marketIntelligence.stop();

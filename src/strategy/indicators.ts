@@ -72,14 +72,16 @@ export function macd(
   return { macdLine, signalLine, histogram };
 }
 
+export function trueRange(high: number, low: number, prevClose: number): number {
+  return Math.max(high - low, Math.abs(high - prevClose), Math.abs(low - prevClose));
+}
+
 export function adx(high: number[], low: number[], close: number[], period = 14): number[] {
   const tr: number[] = [];
   const plusDM: number[] = [];
   const minusDM: number[] = [];
   for (let i = 1; i < close.length; i++) {
-    tr.push(
-      Math.max(high[i] - low[i], Math.abs(high[i] - close[i - 1]), Math.abs(low[i] - close[i - 1])),
-    );
+    tr.push(trueRange(high[i], low[i], close[i - 1]));
     const upMove = high[i] - high[i - 1];
     const downMove = low[i - 1] - low[i];
     plusDM.push(upMove > downMove && upMove > 0 ? upMove : 0);
@@ -104,7 +106,7 @@ export function adx(high: number[], low: number[], close: number[], period = 14)
     diMinus.push(m);
     dx.push(p + m === 0 ? 0 : (Math.abs(p - m) / (p + m)) * 100);
   }
-  return sma(dx, period);
+  return ema(dx, period);
 }
 
 export function stochastic(
@@ -155,9 +157,7 @@ export function bollinger(
 export function atr(high: number[], low: number[], close: number[], period = 14): number[] {
   const tr: number[] = [];
   for (let i = 1; i < close.length; i++) {
-    tr.push(
-      Math.max(high[i] - low[i], Math.abs(high[i] - close[i - 1]), Math.abs(low[i] - close[i - 1])),
-    );
+    tr.push(trueRange(high[i], low[i], close[i - 1]));
   }
   return ema(tr, period);
 }
@@ -176,17 +176,14 @@ export function obv(close: number[], volume: number[]): number[] {
 
 export function stddev(values: number[], period: number): number[] {
   const result: number[] = [];
-  let sum = 0;
-  let sumSq = 0;
+  const buffer: number[] = [];
   for (let i = 0; i < values.length; i++) {
-    sum += values[i];
-    sumSq += values[i] ** 2;
-    if (i >= period - 1) {
-      const mean = sum / period;
-      const variance = sumSq / period - mean ** 2;
+    buffer.push(values[i]);
+    if (buffer.length > period) buffer.shift();
+    if (buffer.length === period) {
+      const mean = buffer.reduce((s, v) => s + v, 0) / period;
+      const variance = buffer.reduce((s, v) => s + (v - mean) ** 2, 0) / period;
       result.push(Math.sqrt(Math.max(variance, 0)));
-      sum -= values[i - period + 1];
-      sumSq -= values[i - period + 1] ** 2;
     }
   }
   return result;

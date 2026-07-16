@@ -52,8 +52,8 @@ export class StrategyRegistry {
   private pruneIfNeeded(): void {
     if (this.metas.size <= MAX_TOTAL_METAS) return;
     const oldestFirst = [...this.metas.values()].sort((a, b) => a.createdAt - b.createdAt);
-    const victim =
-      oldestFirst.find((m) => m.status !== 'active' && m.status !== 'validated') ?? oldestFirst[0];
+    const victim = oldestFirst.find((m) => m.status !== 'active' && m.status !== 'validated');
+    if (!victim) return;
     const vk = StrategyRegistry.key(victim.name, victim.version);
     this.metas.delete(vk);
     this.instances.delete(vk);

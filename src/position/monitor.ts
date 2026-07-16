@@ -107,8 +107,8 @@ export class PositionMonitor {
     // 1) Move to breakeven once price reaches +1R.
     if (!this.breakeven.has(pos.symbol) && inProfit && profitDist >= riskDist) {
       const beSl = isLong
-        ? pos.entryPrice * (1 + this.config.beBufferPercent)
-        : pos.entryPrice * (1 - this.config.beBufferPercent);
+        ? pos.entryPrice * (1 - this.config.beBufferPercent)
+        : pos.entryPrice * (1 + this.config.beBufferPercent);
       await this.updateStop(pos, beSl);
       this.breakeven.add(pos.symbol);
       logger.info('PositionMonitor: moved SL to breakeven', {

@@ -1933,5 +1933,121 @@ function initHeroParticles(){
 initChart();
 initHeroParticles();
 </script>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+(function initThreeHero() {
+  const heroEl = document.getElementById('brandHero');
+  if (!heroEl || typeof THREE === 'undefined') return;
+  
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(45, heroEl.offsetWidth / heroEl.offsetHeight, 0.1, 100);
+  camera.position.z = 5;
+  
+  const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
+  renderer.setSize(heroEl.offsetWidth, heroEl.offsetHeight);
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.setClearColor(0x000000, 0);
+  heroEl.appendChild(renderer.domElement);
+  renderer.domElement.style.position = 'absolute';
+  renderer.domElement.style.top = '0';
+  renderer.domElement.style.left = '0';
+  renderer.domElement.style.zIndex = '2';
+  renderer.domElement.style.pointerEvents = 'none';
+  renderer.domElement.style.width = '100%';
+  renderer.domElement.style.height = '100%';
+  
+  // Lighting
+  const ambientLight = new THREE.AmbientLight(0x404060);
+  scene.add(ambientLight);
+  const dirLight = new THREE.DirectionalLight(0xffffff, 1);
+  dirLight.position.set(1, 1, 1);
+  scene.add(dirLight);
+  const backLight = new THREE.DirectionalLight(0x4488ff, 0.5);
+  backLight.position.set(-1, -1, -1);
+  scene.add(backLight);
+  
+  // Create floating coins
+  const coinData = [
+    { color: 0xf7931a, label: 'B', pos: [-2.5, 1.2, -1], symbol: 'BTC' },
+    { color: 0x627eea, label: 'E', pos: [-1.3, -0.8, 0.5], symbol: 'ETH' },
+    { color: 0x00e5ff, label: 'B', pos: [0, 1.8, -2], symbol: 'BNB' },
+    { color: 0x9945ff, label: 'S', pos: [1.3, -1, 0.8], symbol: 'SOL' },
+    { color: 0x23292f, label: 'X', pos: [2.5, 0.5, -1.5], symbol: 'XRP' },
+    { color: 0xc2a633, label: 'D', pos: [0, -2, 1.2], symbol: 'DOGE' },
+  ];
+  
+  const coins = [];
+  for (const cd of coinData) {
+    const geometry = new THREE.TorusGeometry(0.5, 0.15, 16, 32);
+    const material = new THREE.MeshPhongMaterial({
+      color: cd.color,
+      emissive: cd.color,
+      emissiveIntensity: 0.2,
+      shininess: 80,
+      metalness: 0.7,
+    });
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.position.set(cd.pos[0], cd.pos[1], cd.pos[2]);
+    mesh.rotation.x = Math.PI / 2;
+    mesh.rotation.z = Math.random() * Math.PI;
+    scene.add(mesh);
+    coins.push({ mesh, speed: 0.005 + Math.random() * 0.01, rotY: 0.01 + Math.random() * 0.02 });
+  }
+  
+  // Neural network connections
+  const nodePositions = coinData.map(c => new THREE.Vector3(c.pos[0], c.pos[1], c.pos[2]));
+  nodePositions.push(new THREE.Vector3(0, 0, 0)); // center node
+  
+  const lineMat = new THREE.LineBasicMaterial({ color: 0x00e5ff, transparent: true, opacity: 0.15 });
+  for (let i = 0; i < nodePositions.length; i++) {
+    for (let j = i + 1; j < nodePositions.length; j++) {
+      if (Math.random() > 0.4) continue;
+      const points = [nodePositions[i], nodePositions[j]];
+      const geo = new THREE.BufferGeometry().setFromPoints(points);
+      const line = new THREE.Line(geo, lineMat);
+      scene.add(line);
+    }
+  }
+  
+  // Particles in 3D
+  const particleCount = 200;
+  const particleGeo = new THREE.BufferGeometry();
+  const particlePos = new Float32Array(particleCount * 3);
+  for (let i = 0; i < particleCount * 3; i++) {
+    particlePos[i] = (Math.random() - 0.5) * 10;
+  }
+  particleGeo.setAttribute('position', new THREE.BufferAttribute(particlePos, 3));
+  const particleMat = new THREE.PointsMaterial({
+    color: 0x00e5ff,
+    size: 0.02,
+    transparent: true,
+    opacity: 0.4,
+  });
+  const particleSystem = new THREE.Points(particleGeo, particleMat);
+  scene.add(particleSystem);
+  
+  function animate() {
+    requestAnimationFrame(animate);
+    for (const c of coins) {
+      c.mesh.rotation.y += c.rotY;
+      c.mesh.position.y += Math.sin(Date.now() * c.speed) * 0.002;
+    }
+    particleSystem.rotation.y += 0.001;
+    renderer.render(scene, camera);
+  }
+  animate();
+  
+  // Resize handler
+  const resizeObserver = new ResizeObserver(() => {
+    const w = heroEl.offsetWidth;
+    const h = heroEl.offsetHeight;
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+    renderer.setSize(w, h);
+  });
+  resizeObserver.observe(heroEl);
+})();
+</script>
 </body>
 </html>

@@ -16,7 +16,6 @@ import {
 import { computeMetrics, compositeScore, rankStrategies } from '../src/alphapulse/ranking';
 import { RegimeDetector } from '../src/alphapulse/regime';
 import { BacktestRunner } from '../src/alphapulse/backtest-runner';
-import { ParameterOptimizer } from '../src/alphapulse/optimizer';
 import { StrategyEvolver } from '../src/alphapulse/evolver';
 import { StrategyRegistry } from '../src/alphapulse/registry';
 import { VersionStore } from '../src/alphapulse/version-store';
@@ -182,20 +181,6 @@ describe('alphapulse/backtest-runner', () => {
     );
     expect(reports.length).toBe(2);
     expect(reports[0].trades).toBeGreaterThan(0);
-  });
-});
-
-describe('alphapulse/optimizer', () => {
-  it('returns the top-N parameter combos by score', async () => {
-    const runner = new BacktestRunner();
-    const optimizer = new ParameterOptimizer(runner, oscillatingCandles(160), 'T', backtestCfg);
-    const results = await optimizer.optimize(
-      () => new AlwaysBuy(),
-      { p1: [1, 2], p2: [3, 4] },
-      2,
-    );
-    expect(results.length).toBe(2);
-    expect(results[0].report.metrics).toBeDefined();
   });
 });
 

@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "build": "tsc && node -e \"const f=require('fs');if(!f.existsSync('dist/dashboard/public'))f.mkdirSync('dist/dashboard/public',{recursive:true});f.copyFileSync('src/dashboard/public/index.html','dist/dashboard/public/index.html')\"",
+    "build": "tsc && node -e \"const f=require('fs');const p='dist/dashboard/public';if(!f.existsSync(p))f.mkdirSync(p,{recursive:true});const s='src/dashboard/public/index.html';if(f.existsSync(s))f.copyFileSync(s,p+'/index.html')\"",
     "start": "node dist/index.js",
     "dev": "ts-node src/index.ts",
     "lint": "eslint src/ --ext .ts",

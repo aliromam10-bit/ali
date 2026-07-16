@@ -32,14 +32,15 @@ export interface RiskStatus {
   maxLosingTradesPerDay: number;
   leverage: number;
   maxRiskPerTrade: number;
+  killSwitchEngaged: boolean;
 }
 
-export interface MarketContext {
+interface MarketContext {
   spreadPercent?: number;
   midPrice?: number;
 }
 
-export interface ManualOrderValidation {
+interface ManualOrderValidation {
   allowed: boolean;
   reason?: string;
   /** When the requested amount exceeds allocated capital, the largest amount
@@ -61,6 +62,7 @@ export class RiskManager {
   private tradesToday = 0;
   /** Losing trades closed today — capped by maxLosingTradesPerDay (revenge guard). */
   private losingTradesToday = 0;
+  private killSwitchEngaged = false;
   private balanceCache: { value: number; ts: number } | null = null;
   private static readonly BALANCE_TTL_MS = 5_000;
 
@@ -70,11 +72,37 @@ export class RiskManager {
     this.feed = ReasoningFeed.getInstance();
   }
 
+  engageKillSwitch(): void {
+    this.killSwitchEngaged = true;
+    this.openPositions = [];
+    this.halted = true;
+    this.feed.push(
+      'RISK',
+      '🛑 EMERGENCY KILL SWITCH ENGAGED — all positions cleared, trading halted',
+    );
+    logger.warn('KILL SWITCH ENGAGED — all positions cleared');
+  }
+
+  disengageKillSwitch(): void {
+    this.killSwitchEngaged = false;
+    this.halted = false;
+    this.feed.push('RISK', '✅ Kill switch disengaged — trading resumed');
+    logger.info('Kill switch disengaged');
+  }
+
+  isKillSwitchEngaged(): boolean {
+    return this.killSwitchEngaged;
+  }
+
   async evaluate(
     signal: TradeSignal,
     entryPrice: number,
     ctx?: MarketContext,
   ): Promise<RiskEvaluation & { approvedSignal?: ApprovedTradeSignal }> {
+    if (this.killSwitchEngaged) {
+      return { approved: false, reason: 'emergency kill switch engaged' };
+    }
+
     const balance = await this.fetchUsdtBalance();
     if (balance === null) {
       logger.info('RISK CHECK', {
@@ -416,6 +444,7 @@ export class RiskManager {
       maxLosingTradesPerDay: this.config.maxLosingTradesPerDay,
       leverage: this.config.leverage,
       maxRiskPerTrade: this.config.maxRiskPerTrade,
+      killSwitchEngaged: this.killSwitchEngaged,
     };
   }
 

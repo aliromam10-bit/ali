@@ -81,28 +81,26 @@ export function tTestPValue(returns: number[]): number {
   const sd = stdDev(returns);
   if (sd === 0) return 1;
   const t = mean(returns) / (sd / Math.sqrt(returns.length));
-  // Normal CDF approximation (Abramowitz & Stegun 7.1.26).
-  const x = Math.abs(t) / Math.SQRT2;
-  const erf =
-    1 -
-    Math.pow(1 + 0.3275911 * x, -1) *
-      (0.254829592 * Math.exp(-(x * x)) -
-        0.284496736 * Math.exp(-2 * (x * x)) +
-        1.421413741 * Math.exp(-3 * (x * x)) -
-        1.453152027 * Math.exp(-4 * (x * x)) +
-        1.060332147 * Math.exp(-5 * (x * x)));
-  return Math.max(0, 2 * (1 - 0.5 * (1 + erf)));
+  const p = 2 * (1 - normalCdf(Math.abs(t)));
+  return Math.max(0, Math.min(1, p));
 }
 
 export const normalCdf = (z: number): number => {
-  const x = z / Math.SQRT2;
-  const erf =
-    1 -
-    Math.pow(1 + 0.3275911 * x, -1) *
-      (0.254829592 * Math.exp(-(x * x)) -
-        0.284496736 * Math.exp(-2 * (x * x)) +
-        1.421413741 * Math.exp(-3 * (x * x)) -
-        1.453152027 * Math.exp(-4 * (x * x)) +
-        1.060332147 * Math.exp(-5 * (x * x)));
-  return 0.5 * (1 + erf);
+  if (z < -6) return 0;
+  if (z > 6) return 1;
+  const a1 = 0.254829592;
+  const a2 = -0.284496736;
+  const a3 = 1.421413741;
+  const a4 = -1.453152027;
+  const a5 = 1.061405429;
+  const p = 0.3275911;
+  const x = Math.abs(z) / Math.SQRT2;
+  const t = 1 / (1 + p * x);
+  const t2 = t * t;
+  const t3 = t2 * t;
+  const t4 = t3 * t;
+  const t5 = t4 * t;
+  const poly = a1 * t + a2 * t2 + a3 * t3 + a4 * t4 + a5 * t5;
+  const erf = 1 - poly * Math.exp(-x * x);
+  return 0.5 * (1 + (z >= 0 ? erf : -erf));
 };

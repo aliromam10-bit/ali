@@ -91,6 +91,8 @@ export function logRiskRejection(data: {
   logger.warn('risk_rejection', sanitize(data as any));
 }
 
+export { computePnl, computeVolatility } from './helpers';
+
 export function logManipulation(data: {
   type: string;
   symbol: string;

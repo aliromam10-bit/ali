@@ -185,8 +185,10 @@ export function runAdvancedAnalysis(candles: RawCandle[]): AdvancedAnalysis {
     signals++;
   }
 
-  if (signals > 0) confidence = +(confidence / signals + 0.5).toFixed(4);
-  confidence = Math.max(0, Math.min(1, confidence));
+  if (signals > 0) {
+    confidence = +(confidence / Math.max(signals, 1) + 0.5).toFixed(4);
+    confidence = Math.max(0, Math.min(1, confidence));
+  }
 
   return {
     ema20: ema20_,

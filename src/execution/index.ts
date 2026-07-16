@@ -178,8 +178,8 @@ export class OrderExecutor {
       positionSize: signal.positionSize,
     });
 
-    if (this.guard.hasProcessedSignal(signalId)) {
-      const reason = 'duplicate signal — already processed';
+    if (!this.guard.acquireLock()) {
+      const reason = 'another order is currently being placed (mutex held)';
       logger.warn('ORDER REJECTED', {
         timestamp: now(),
         signalId,
@@ -199,8 +199,8 @@ export class OrderExecutor {
       };
     }
 
-    if (!this.guard.acquireLock()) {
-      const reason = 'another order is currently being placed (mutex held)';
+    if (this.guard.hasProcessedSignal(signalId)) {
+      const reason = 'duplicate signal — already processed';
       logger.warn('ORDER REJECTED', {
         timestamp: now(),
         signalId,
@@ -210,6 +210,7 @@ export class OrderExecutor {
         reason,
       });
       this.feed.push('EXECUTION', `⚠️ Order ${signal.type} ${sym} blocked — ${reason}`, sym);
+      this.guard.releaseLock();
       return {
         signal,
         status: 'failed',

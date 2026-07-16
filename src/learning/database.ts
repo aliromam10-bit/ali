@@ -172,6 +172,10 @@ export class PerformanceDatabase {
       fs.writeFileSync(recordsFile, JSON.stringify(this.records.slice(-500), null, 2));
       fs.writeFileSync(changesFile, JSON.stringify(this.changes.slice(-200), null, 2));
       fs.writeFileSync(regimeFile, JSON.stringify(this.regimeRecords.slice(-200), null, 2));
+
+      this.records = this.records.slice(-500);
+      this.changes = this.changes.slice(-200);
+      this.regimeRecords = this.regimeRecords.slice(-200);
     } catch (err) {
       logger.warn('Failed to save performance database', { error: (err as Error).message });
     }

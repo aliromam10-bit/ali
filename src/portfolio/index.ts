@@ -48,11 +48,11 @@ export class PortfolioManager {
     this.weeklyPnlAccum += pnl;
     this.monthlyPnlAccum += pnl;
     if (Date.now() - this.weekStart > 7 * 24 * 60 * 60 * 1000) {
-      this.weeklyPnlAccum = pnl;
+      this.weeklyPnlAccum = 0;
       this.weekStart = Date.now();
     }
     if (Date.now() - this.monthStart > 30 * 24 * 60 * 60 * 1000) {
-      this.monthlyPnlAccum = pnl;
+      this.monthlyPnlAccum = 0;
       this.monthStart = Date.now();
     }
   }

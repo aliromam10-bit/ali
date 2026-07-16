@@ -351,14 +351,8 @@ export class ConfirmationStrategy implements IStrategy {
         bearStrength += r.strength;
         reasons.push(`- ${r.label}: ${r.detail}`);
       } else {
-        // Non-directional enabler (e.g. ATR volatility filter): it must pass to
-        // trade, but does not bias direction. Count it as a confirmation for the
-        // winning side and add its strength to both sides so it never unfairly
-        // depresses the final confidence score.
         bullCount++;
-        bearCount++;
         bullStrength += r.strength;
-        bearStrength += r.strength;
         reasons.push(`± ${r.label}: ${r.detail}`);
       }
     }

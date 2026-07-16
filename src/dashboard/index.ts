@@ -172,6 +172,10 @@ export class DashboardServer {
   private lastCpuMeasuredAt: number = Date.now();
   private strategyPerformances: StrategyPerformance[] = [];
   private tradeResults: TradeResult[] = [];
+  private readonly dashboardApiKey: string;
+  private readonly rateLimitMap = new Map<string, number[]>();
+  private readonly RATE_LIMIT_WINDOW = 60_000;
+  private readonly RATE_LIMIT_MAX = 10;
 
   constructor(
     connector: BybitConnector,
@@ -195,6 +199,13 @@ export class DashboardServer {
       privateSecret ?? process.env.BYBIT_API_SECRET ?? '',
       envConfig,
     );
+
+    this.dashboardApiKey = process.env.DASHBOARD_API_KEY ?? '';
+    if (!this.dashboardApiKey) {
+      logger.warn(
+        'DASHBOARD_API_KEY not set — sensitive endpoints (trade, kill, settings) will be unauthenticated',
+      );
+    }
 
     this.app = express();
     this.app.use((req, res, next) => {
@@ -221,8 +232,34 @@ export class DashboardServer {
       }
     }
 
-    this.app.post('/api/trade', (req, res) => this.handleTrade(req, res));
-    this.app.post('/api/settings', (req, res) => this.handleSettings(req, res));
+    const requireApiKey: express.RequestHandler = (req, res, next) => {
+      if (!this.dashboardApiKey) return next();
+      const provided = req.headers['x-api-key'] as string | undefined;
+      if (provided === this.dashboardApiKey) return next();
+      res.status(401).json({ success: false, message: 'Unauthorized' });
+    };
+
+    const rateLimit: express.RequestHandler = (req, res, next) => {
+      const ip = req.ip ?? req.socket.remoteAddress ?? 'unknown';
+      const now = Date.now();
+      let hits = this.rateLimitMap.get(ip) ?? [];
+      hits = hits.filter((t) => now - t < this.RATE_LIMIT_WINDOW);
+      if (hits.length >= this.RATE_LIMIT_MAX) {
+        res.status(429).json({ success: false, message: 'Too many requests' });
+        return;
+      }
+      hits.push(now);
+      this.rateLimitMap.set(ip, hits);
+      next();
+    };
+
+    this.app.post('/api/trade', requireApiKey, rateLimit, (req, res) => this.handleTrade(req, res));
+    this.app.post('/api/settings', requireApiKey, rateLimit, (req, res) =>
+      this.handleSettings(req, res),
+    );
+    this.app.post('/api/kill', requireApiKey, rateLimit, (req, res) =>
+      this.handleKillSwitch(req, res),
+    );
 
     // Lightweight health check for platform monitoring (e.g. Railway healthcheck).
     this.app.get('/health', (_req, res) => {
@@ -234,8 +271,6 @@ export class DashboardServer {
         mode: this.systemData.botStatus,
         apiConnected: this.systemData.apiConnected,
         wsConnected,
-        openPositions: this.openPositions.length,
-        dailyPnl: +this.dailyPnl.toFixed(2),
         timestamp: new Date().toISOString(),
       });
     });
@@ -246,7 +281,7 @@ export class DashboardServer {
   private createServer(): void {
     this.server = http.createServer(this.app);
     this.wss = new WebSocketServer({ server: this.server });
-    this.wss.on('connection', (ws) => this.handleWsConnection(ws));
+    this.wss.on('connection', (ws, req) => this.handleWsConnection(ws, req));
   }
 
   setMarketDataModule(mdm: MarketDataModule): void {
@@ -428,10 +463,10 @@ export class DashboardServer {
       if (this.recentTrades.length > 100) this.recentTrades = this.recentTrades.slice(0, 100);
     });
     this.realtime.on('position', (pos: any) => {
-      logger.info('Position update via WebSocket', { pos });
+      logger.info('Position update', { symbol: pos.symbol, side: pos.side, size: pos.size });
     });
     this.realtime.on('wallet', (wallet: any) => {
-      logger.info('Wallet update via WebSocket', { wallet });
+      logger.info('Wallet update', { totalEquity: wallet.totalEquity });
     });
     this.realtime.connect();
     this.realtime.subscribeTicker('BTCUSDT');
@@ -799,6 +834,7 @@ export class DashboardServer {
         system: {
           ...this.systemData,
           botStatus: this.systemData.botStatus,
+          killSwitchEngaged: this.riskManager.isKillSwitchEngaged(),
         },
         execution: this.executionPanel,
         tradeHistory: this.recentSignals.slice(0, 20),
@@ -868,7 +904,15 @@ export class DashboardServer {
     }
   }
 
-  private handleWsConnection(ws: WebSocket): void {
+  private handleWsConnection(ws: WebSocket, req?: http.IncomingMessage): void {
+    if (this.dashboardApiKey) {
+      const params = new URLSearchParams(req?.url?.split('?')[1] ?? '');
+      const key = params.get('apiKey') ?? '';
+      if (key !== this.dashboardApiKey) {
+        ws.close(4001, 'Unauthorized');
+        return;
+      }
+    }
     ws.send(JSON.stringify(this.collectPayload()));
     ws.on('close', () => {});
   }
@@ -890,6 +934,26 @@ export class DashboardServer {
     }
     this.saveSettingsFn({ capitalAllocationPercent: result.value! });
     res.json({ success: true, capitalAllocationPercent: result.value });
+  }
+
+  private async handleKillSwitch(req: express.Request, res: express.Response): Promise<void> {
+    const { action } = req.body as { action?: string };
+    if (action === 'engage') {
+      this.riskManager.engageKillSwitch();
+      ReasoningFeed.getInstance().push(
+        'RISK',
+        '🛑 EMERGENCY KILL SWITCH ENGAGED — all positions will be liquidated',
+      );
+      res.json({ success: true, message: 'Kill switch engaged' });
+    } else if (action === 'disengage') {
+      this.riskManager.disengageKillSwitch();
+      ReasoningFeed.getInstance().push('RISK', '✅ Kill switch disengaged — trading resumed');
+      res.json({ success: true, message: 'Kill switch disengaged' });
+    } else {
+      res
+        .status(400)
+        .json({ success: false, message: 'Invalid action. Use "engage" or "disengage".' });
+    }
   }
 
   private async handleTrade(req: express.Request, res: express.Response): Promise<void> {

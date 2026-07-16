@@ -57,17 +57,18 @@ export class MarketIntelligence {
 
   private async refresh(): Promise<void> {
     try {
-      const [fgi, sentiments] = await Promise.all([
+      const [fgi, sentiments, cgData] = await Promise.all([
         this.fetchFearGreedIndex(),
         this.fetchSentiments(),
+        this.fetchCoinGeckoData(),
       ]);
 
       this.cache = {
         fearGreedIndex: fgi.index,
         fearGreedLabel: fgi.label,
-        trendingCoins: [],
-        topGainers: [],
-        topLosers: [],
+        trendingCoins: cgData.trending,
+        topGainers: cgData.gainers,
+        topLosers: cgData.losers,
         marketSentiments: sentiments,
         newsSentiment: this.computeAggregateSentiment(sentiments),
         fundingRates: {},
@@ -78,7 +79,7 @@ export class MarketIntelligence {
 
       this.feed.push(
         'SYSTEM',
-        `📊 MarketIntelligence: Fear & Greed ${fgi.label} (${fgi.index}), ${sentiments.length} sentiment sources`,
+        `📊 MarketIntelligence: Fear & Greed ${fgi.label} (${fgi.index}), ${sentiments.length} sentiment sources, ${cgData.trending.length} trending, ${cgData.gainers.length} gainers, ${cgData.losers.length} losers`,
       );
     } catch (err) {
       logger.error('MarketIntelligence refresh failed', { error: (err as Error).message });
@@ -138,6 +139,69 @@ export class MarketIntelligence {
     } catch {} // network errors are non-fatal
 
     return sentiments;
+  }
+
+  private async fetchCoinGeckoData(): Promise<{
+    trending: TrendingCoin[];
+    gainers: TrendingCoin[];
+    losers: TrendingCoin[];
+  }> {
+    const result: { trending: TrendingCoin[]; gainers: TrendingCoin[]; losers: TrendingCoin[] } = {
+      trending: [],
+      gainers: [],
+      losers: [],
+    };
+    try {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 10000);
+      const res = await fetch('https://api.coingecko.com/api/v3/search/trending', {
+        signal: controller.signal,
+      });
+      clearTimeout(timeout);
+      if (res.ok) {
+        const data: any = await res.json();
+        const coins = data?.coins ?? [];
+        result.trending = coins.slice(0, 10).map((c: any) => ({
+          symbol: (c.item?.symbol || '').toUpperCase(),
+          name: c.item?.name || '',
+          rank: c.item?.market_cap_rank || 0,
+          score: c.item?.score || 0,
+        }));
+      }
+    } catch {}
+
+    try {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 10000);
+      const res = await fetch(
+        'https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&order=volume_desc&per_page=50&page=1&sparkline=false',
+        { signal: controller.signal },
+      );
+      clearTimeout(timeout);
+      if (res.ok) {
+        const data: any = await res.json();
+        const sorted = [...data].sort(
+          (a: any, b: any) => b.price_change_percentage_24h - a.price_change_percentage_24h,
+        );
+        result.gainers = sorted.slice(0, 5).map((c: any) => ({
+          symbol: c.symbol.toUpperCase(),
+          name: c.name,
+          rank: c.market_cap_rank || 0,
+          score: c.price_change_percentage_24h || 0,
+        }));
+        result.losers = sorted
+          .slice(-5)
+          .reverse()
+          .map((c: any) => ({
+            symbol: c.symbol.toUpperCase(),
+            name: c.name,
+            rank: c.market_cap_rank || 0,
+            score: c.price_change_percentage_24h || 0,
+          }));
+      }
+    } catch {}
+
+    return result;
   }
 
   private computeAggregateSentiment(sentiments: MarketSentiment[]): number {

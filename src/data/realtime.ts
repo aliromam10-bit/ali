@@ -21,7 +21,7 @@ export interface RealtimeTicker {
   timestamp: number;
 }
 
-export interface RealtimeKline {
+interface RealtimeKline {
   symbol: string;
   interval: string;
   timestamp: number;
@@ -33,20 +33,20 @@ export interface RealtimeKline {
   turnover: number;
 }
 
-export interface RealtimeOrderBook {
+interface RealtimeOrderBook {
   bids: OrderBookLevel[];
   asks: OrderBookLevel[];
   timestamp: number;
 }
 
-export interface RealtimeTrade {
+interface RealtimeTrade {
   price: number;
   amount: number;
   side: 'Buy' | 'Sell';
   timestamp: number;
 }
 
-export interface PositionUpdate {
+interface PositionUpdate {
   symbol: string;
   side: string;
   size: number;
@@ -59,7 +59,7 @@ export interface PositionUpdate {
   timestamp: number;
 }
 
-export interface WalletUpdate {
+interface WalletUpdate {
   accountType: string;
   totalEquity: string;
   walletBalance: string;
@@ -128,7 +128,8 @@ export class BybitRealtime {
   }
 
   isConnected(): boolean {
-    return this.ws?.readyState === WebSocket.OPEN || this.privateWs?.readyState === WebSocket.OPEN;
+    if (!this.ws) return false;
+    return this.ws.readyState === WebSocket.OPEN;
   }
 
   connect(): void {
@@ -687,6 +688,7 @@ export class BybitRealtime {
       if (prevSize > 0 && currSize === 0) {
         logger.info('Position fully closed via WebSocket', { symbol: sym });
         this.emit('position_closed', { symbol: sym, timestamp: Date.now() });
+        this.prevPositionSizes.delete(sym);
       } else if (prevSize > 0 && currSize < prevSize && currSize > 0) {
         logger.info('Position partially reduced via WebSocket', {
           symbol: sym,

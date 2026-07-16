@@ -1,6 +1,5 @@
 import { PerformanceDatabase, type PerformanceRecord, type AdaptiveChange } from './database';
 import { type StrategyEngine } from '../strategy/engine';
-import { type StrategyPerformance } from '../strategy/types';
 import { logger } from '../utils';
 import { ReasoningFeed } from '../reasoning/feed';
 
