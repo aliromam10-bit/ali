@@ -280,8 +280,9 @@ export function detectWashTrading(ctx: DetectorContext, config: TradingConfig): 
     let buyCount = 0,
       sellCount = 0;
     for (const t of group) {
-      if (t.side === 'buy') buyCount++;
-      else if (t.side === 'sell') sellCount++;
+      const side = (t.side || '').toLowerCase();
+      if (side === 'buy') buyCount++;
+      else if (side === 'sell') sellCount++;
     }
     const minCount = Math.min(buyCount, sellCount);
     if (minCount < 2) continue;

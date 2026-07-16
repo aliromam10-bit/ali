@@ -626,13 +626,19 @@ export class BybitRealtime {
     const items = Array.isArray(data) ? data : [data];
     for (const item of items) {
       const orderId = item.orderId || '';
-      if (orderId) {
+      const execId = item.execId || '';
+      const execType = item.execType || '';
+      const isTradeFill = execType === 'Trade' || execType === 'PartialFill';
+      if (orderId && !isTradeFill) {
         if (this.seenOrderIds.has(orderId)) {
-          logger.debug('Duplicate order event ignored', { orderId });
           continue;
         }
         this.markSeen(this.seenOrderIds, orderId);
       }
+      if (execId && this.seenExecutionIds.has(execId)) {
+        continue;
+      }
+      if (execId) this.markSeen(this.seenExecutionIds, execId);
 
       const stopType: string = item.stopOrderType || '';
       const orderStatus: string = item.orderStatus || '';

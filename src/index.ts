@@ -570,7 +570,7 @@ async function main() {
   // --- Start background services ---------------------------------------------
   await scanner.start();
   await marketIntelligence.start();
-  alphaPulse.start();
+  await alphaPulse.start();
   learningEngine.start();
   healthCheck.start();
   dashboard.start();
@@ -823,17 +823,17 @@ async function main() {
       error: (err as Error).message,
       stack: (err as Error).stack,
     });
-    process.exit(1);
+    void shutdown('uncaughtException');
   });
   process.on('unhandledRejection', (reason) => {
     logger.error('Unhandled rejection — exiting for restart', {
       error: reason instanceof Error ? reason.message : String(reason),
     });
-    process.exit(1);
+    void shutdown('unhandledRejection');
   });
 }
 
 main().catch((err) => {
   logger.error('Fatal error', { error: (err as Error).message });
-  process.exit(1);
+  setTimeout(() => process.exit(1), 100);
 });

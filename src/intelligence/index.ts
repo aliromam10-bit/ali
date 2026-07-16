@@ -98,7 +98,7 @@ export class MarketIntelligence {
         const data = (await res.json()) as any;
         const item = data?.data?.[0];
         if (item) {
-          const idx = parseInt(item.value) || 50;
+          const idx = parseInt(item.value) ?? 50;
           const label = item.value_classification || 'Neutral';
           return { index: idx, label };
         }

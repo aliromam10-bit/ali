@@ -225,11 +225,28 @@ export class DashboardServer {
       path.join(__dirname, '..', '..', 'src', 'dashboard', 'public'),
       path.join(process.cwd(), 'src', 'dashboard', 'public'),
     ];
+    let publicDir = '';
     for (const dir of publicDirs) {
       if (fs.existsSync(dir)) {
-        this.app.use(express.static(dir));
+        publicDir = dir;
         break;
       }
+    }
+    if (publicDir) {
+      this.app.get('/', (_req, res) => {
+        const htmlPath = path.join(publicDir, 'index.html');
+        try {
+          let html = fs.readFileSync(htmlPath, 'utf8');
+          html = html.replace(
+            '</head>',
+            `<script>const DASHBOARD_API_KEY = ${JSON.stringify(this.dashboardApiKey)};</script>\n</head>`,
+          );
+          res.type('html').send(html);
+        } catch {
+          res.status(404).send('Page not found');
+        }
+      });
+      this.app.use(express.static(publicDir));
     }
 
     const requireApiKey: express.RequestHandler = (req, res, next) => {
@@ -679,9 +696,11 @@ export class DashboardServer {
       grossLoss > 0 ? +(grossProfit / grossLoss).toFixed(2) : grossProfit > 0 ? Infinity : 0;
 
     // Max drawdown over the closed-trade equity curve.
-    let peak = this.balance.totalEquity || 0;
+    const totalPnl = trades.reduce((s, t) => s + t.pnl, 0);
+    const startingEquity = (this.balance.totalEquity || 0) - totalPnl;
+    let peak = startingEquity;
     let maxDrawdown = 0;
-    let running = peak;
+    let running = startingEquity;
     for (const t of trades) {
       running += t.pnl;
       if (running > peak) peak = running;

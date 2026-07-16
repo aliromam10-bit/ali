@@ -37,6 +37,7 @@ export class PositionMonitor {
   private readonly config: MonitorConfig;
   private readonly feed: ReasoningFeed;
   private readonly breakeven = new Set<string>();
+  private readonly trailBaseRisk = new Map<string, number>();
   private readonly orderSeen = new Map<string, number>();
   private timer: ReturnType<typeof setInterval> | null = null;
 
@@ -111,6 +112,7 @@ export class PositionMonitor {
         : pos.entryPrice * (1 + this.config.beBufferPercent);
       await this.updateStop(pos, beSl);
       this.breakeven.add(pos.symbol);
+      this.trailBaseRisk.set(pos.symbol, riskDist);
       logger.info('PositionMonitor: moved SL to breakeven', {
         symbol: pos.symbol,
         beSl,
@@ -126,7 +128,8 @@ export class PositionMonitor {
 
     // 2) Trail the stop once at breakeven.
     if (this.breakeven.has(pos.symbol)) {
-      const trailDist = this.config.trailingMultiple * riskDist;
+      const baseRisk = this.trailBaseRisk.get(pos.symbol) ?? riskDist;
+      const trailDist = this.config.trailingMultiple * baseRisk;
       const candidate = isLong ? price - trailDist : price + trailDist;
       const improved = isLong ? candidate > pos.stopLoss! : candidate < pos.stopLoss!;
       if (improved) {
@@ -174,7 +177,7 @@ export class PositionMonitor {
         }
         if (now - seen > this.config.staleOrderTtlMs) {
           try {
-            await this.connector.cancelOrder(id);
+            await this.connector.cancelOrder(id, '');
             logger.warn('PositionMonitor: cancelled stale order', { id });
           } catch {
             // ignore — will retry next tick

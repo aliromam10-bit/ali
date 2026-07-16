@@ -148,7 +148,7 @@ export class OrderExecutor {
         logger.info('No open orders to cancel');
         return;
       }
-      await Promise.all(
+      await Promise.allSettled(
         openOrders.map((o) => {
           if (!o.id) return Promise.resolve();
           const sym = o.symbol ?? symbol;

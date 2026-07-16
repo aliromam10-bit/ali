@@ -1228,7 +1228,7 @@ function renderTicker(m){
   const row = document.getElementById('tickerRow');
   const change = m.change24h || 0;
   const chgClass = change >= 0 ? 'pos' : 'neg';
-  const chgStr = (change * 100).toFixed(2);
+  const chgStr = change.toFixed(2);
   const blinkClass = p > prevPrice ? 'blink-up' : (p < prevPrice ? 'blink-down' : '');
   prevPrice = p;
   row.innerHTML = `
@@ -1606,6 +1606,10 @@ async function trade(side){
     return;
   }
   const payload = {side,amount,type:'market'};
+  const headers: Record<string, string> = {'Content-Type':'application/json'};
+  if(typeof DASHBOARD_API_KEY !== 'undefined' && DASHBOARD_API_KEY){
+    headers['x-api-key'] = DASHBOARD_API_KEY;
+  }
   console.log('Sending request:', payload);
   const btn = document.getElementById(`btn${side}`);
   if(!btn){ console.error(`Button #btn${side} not found`); return; }
@@ -1614,7 +1618,7 @@ async function trade(side){
   try{
     const res = await fetch('/api/trade', {
       method:'POST',
-      headers:{'Content-Type':'application/json'},
+      headers,
       body:JSON.stringify(payload)
     });
     const data = await res.json();
@@ -1905,6 +1909,9 @@ function initHeroParticles(){
   }
   function stop(){
     if(animId){ cancelAnimationFrame(animId); animId = null; }
+    if(resizeTimer){ clearTimeout(resizeTimer); resizeTimer = null; }
+    window.removeEventListener('resize', onResize);
+    document.removeEventListener('visibilitychange', onVisibility);
   }
 
   let resizeTimer = null;
@@ -2028,6 +2035,7 @@ initHeroParticles();
   scene.add(particleSystem);
   
   function animate() {
+    if (document.hidden) return;
     requestAnimationFrame(animate);
     for (const c of coins) {
       c.mesh.rotation.y += c.rotY;
@@ -2037,6 +2045,10 @@ initHeroParticles();
     renderer.render(scene, camera);
   }
   animate();
+
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) requestAnimationFrame(animate);
+  });
   
   // Resize handler
   const resizeObserver = new ResizeObserver(() => {

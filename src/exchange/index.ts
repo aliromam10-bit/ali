@@ -131,7 +131,7 @@ export class BybitConnector {
   }
 
   private toBybitSymbol(symbol: string): string {
-    return symbol.replace('/', '').replace(':USDT', '');
+    return symbol.replace('/', '').replace(/:\w+$/, '');
   }
 
   private async signedPost(
