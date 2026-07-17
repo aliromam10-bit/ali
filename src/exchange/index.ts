@@ -373,4 +373,67 @@ export class BybitConnector {
       return { ok: false, message: msg };
     }
   }
+
+  /**
+   * Scales OUT of an open position by closing a fraction of it via a reduce-only
+   * market order. `fraction` is 0..1 of the current position size to close
+   * (e.g. 0.4 closes 40%). Closing-only, so it can never increase exposure.
+   * Returns the closed base quantity and notional for bookkeeping.
+   */
+  async scalePosition(
+    symbol: string,
+    side: 'BUY' | 'SELL',
+    fraction: number,
+  ): Promise<{ ok: boolean; message: string; closedQty: number }> {
+    const bybitSymbol = this.toBybitSymbol(symbol);
+    const closeSide = side === 'BUY' ? 'sell' : 'buy';
+    try {
+      const positions = await this.fetchOpenPositions();
+      const pos = positions.find((p) => p.symbol === symbol);
+      if (!pos) return { ok: false, message: `no open position on ${symbol}`, closedQty: 0 };
+      const qty = pos.size * Math.max(0, Math.min(1, fraction));
+      if (!(qty > 0)) return { ok: false, message: 'zero close quantity', closedQty: 0 };
+      const order = await this.placeOrder(bybitSymbol, 'market', closeSide, qty, undefined, {
+        reduceOnly: true,
+        closeOnTrigger: true,
+      });
+      const filled = Number((order as { amount?: number }).amount ?? qty);
+      logger.info('Position scaled out', { symbol, fraction, qty, orderId: (order as any).id });
+      return {
+        ok: true,
+        message: `scaled out ${(fraction * 100).toFixed(0)}% of ${symbol}`,
+        closedQty: filled,
+      };
+    } catch (err) {
+      const msg = (err as Error).message;
+      logger.error('scalePosition failed', { symbol, error: msg });
+      return { ok: false, message: msg, closedQty: 0 };
+    }
+  }
+
+  /**
+   * Scales INTO a position by adding a reduce-only=false market order of
+   * `qty` base units (used by the smart-position scaling feature). The risk
+   * manager must have already approved the added exposure before this is called.
+   */
+  async scaleInPosition(
+    symbol: string,
+    side: 'BUY' | 'SELL',
+    qty: number,
+  ): Promise<{ ok: boolean; message: string; filledQty: number }> {
+    const bybitSymbol = this.toBybitSymbol(symbol);
+    try {
+      if (!(qty > 0)) return { ok: false, message: 'zero add quantity', filledQty: 0 };
+      const order = await this.placeOrder(bybitSymbol, 'market', side, qty, undefined, {
+        reduceOnly: false,
+      });
+      const filled = Number((order as { amount?: number }).amount ?? qty);
+      logger.info('Position scaled in', { symbol, side, qty, orderId: (order as any).id });
+      return { ok: true, message: `added ${qty} to ${symbol}`, filledQty: filled };
+    } catch (err) {
+      const msg = (err as Error).message;
+      logger.error('scaleInPosition failed', { symbol, error: msg });
+      return { ok: false, message: msg, filledQty: 0 };
+    }
+  }
 }

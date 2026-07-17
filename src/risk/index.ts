@@ -1,7 +1,7 @@
 import { type BybitConnector } from '../exchange';
 import { logger, logTrade, logRiskRejection, safeToFixed, kellyFraction } from '../utils';
 import { ReasoningFeed } from '../reasoning/feed';
-import type { TradeSignal } from '../strategy/types';
+import { type TradeSignal } from '../strategy/types';
 import {
   type ApprovedTradeSignal,
   type RiskConfig,
@@ -9,6 +9,11 @@ import {
   type TradeRecord,
   defaultRiskConfig,
 } from './types';
+import {
+  computeAtrStopLoss,
+  computeVolatilityStopLoss,
+  computeDynamicTakeProfit,
+} from './exit-strategies';
 
 export function computeStopLossPrice(side: string, entryPrice: number, slPercent: number): number {
   return side === 'BUY' ? entryPrice * (1 - slPercent) : entryPrice * (1 + slPercent);
@@ -33,11 +38,20 @@ export interface RiskStatus {
   leverage: number;
   maxRiskPerTrade: number;
   killSwitchEngaged: boolean;
+  currentDrawdown: number;
+  peakEquity: number;
+  maxDrawdownPercent: number;
 }
 
 interface MarketContext {
   spreadPercent?: number;
   midPrice?: number;
+  /** Precomputed ATR value (optional) to drive dynamic SL/TP. */
+  atrValue?: number;
+  /** Raw OHLC arrays (optional) used to compute ATR on the fly. */
+  high?: number[];
+  low?: number[];
+  close?: number[];
 }
 
 interface ManualOrderValidation {
@@ -63,6 +77,10 @@ export class RiskManager {
   /** Losing trades closed today — capped by maxLosingTradesPerDay (revenge guard). */
   private losingTradesToday = 0;
   private killSwitchEngaged = false;
+  /** Peak equity seen (for drawdown tracking). Updated each balance fetch. */
+  private peakEquity = 0;
+  /** Current realized drawdown from peak (fraction, >= 0). */
+  private currentDrawdown = 0;
   /** Optional Kelly Criterion overlay. When stats are supplied, the per-trade
    *  risk % is scaled by the Kelly fraction (hard-capped at 25%) instead of the
    *  flat maxRiskPerTrade. Set to null to disable. */
@@ -155,6 +173,7 @@ export class RiskManager {
       this.checkMaxOpenPositions(),
       this.checkDailyLoss(allocated),
       ...(ctx?.allowReverse ? [] : [this.checkExistingPosition(signal.symbol)]),
+      this.checkMaxDrawdown(),
       this.checkMaxTradesPerDay(),
       this.checkMaxLosingTradesPerDay(),
     ];
@@ -167,8 +186,8 @@ export class RiskManager {
       }
     }
 
-    const stopLoss = this.computeStopLoss(signal.type, entryPrice);
-    const takeProfit = computeTakeProfitPrice(signal.type, entryPrice, stopLoss);
+    const stopLoss = this.resolveStopLoss(signal.type, entryPrice, ctx);
+    const takeProfit = this.resolveTakeProfit(signal.type, entryPrice, stopLoss, ctx);
     const riskAmount = allocated * this.config.maxRiskPerTrade;
 
     // Fetch real exchange contract filters so we size to a quantity the
@@ -395,8 +414,8 @@ export class RiskManager {
       if (!pos.symbol || !(pos.positionSize > 0) || !(pos.entryPrice > 0)) continue;
       if (this.hasOpenPosition(pos.symbol)) continue;
       if (this.openPositions.length >= this.config.maxOpenPositions) break;
-      const stopLoss = this.computeStopLoss(pos.side, pos.entryPrice);
-      const takeProfit = computeTakeProfitPrice(pos.side, pos.entryPrice, stopLoss);
+      const stopLoss = this.resolveStopLoss(pos.side, pos.entryPrice, undefined);
+      const takeProfit = this.resolveTakeProfit(pos.side, pos.entryPrice, stopLoss, undefined);
       this.openPositions.push({
         symbol: pos.symbol,
         side: pos.side,
@@ -614,6 +633,9 @@ export class RiskManager {
       leverage: this.config.leverage,
       maxRiskPerTrade: this.config.maxRiskPerTrade,
       killSwitchEngaged: this.killSwitchEngaged,
+      currentDrawdown: this.currentDrawdown,
+      peakEquity: this.peakEquity,
+      maxDrawdownPercent: this.config.maxDrawdownPercent,
     };
   }
 
@@ -761,8 +783,97 @@ export class RiskManager {
     return { approved: true };
   }
 
+  /**
+   * Max-drawdown guard: if realized drawdown from the peak equity exceeds the
+   * configured ceiling, trading is auto-paused (halted) to protect capital. This
+   * is an ADDITIONAL safety layer on top of the daily-loss limit — it can only
+   * ever stop trading, never start it. Honors `autoPauseEnabled`.
+   */
+  private checkMaxDrawdown(): RiskEvaluation {
+    if (!this.config.autoPauseEnabled) return { approved: true };
+    if (this.config.maxDrawdownPercent <= 0) return { approved: true };
+    if (this.peakEquity <= 0) return { approved: true };
+    if (this.currentDrawdown > this.config.maxDrawdownPercent) {
+      if (this.config.autoPauseEnabled && !this.halted) {
+        this.halted = true;
+        this.feed.push(
+          'RISK',
+          `🛑 AUTO-PAUSE: max drawdown ${(this.currentDrawdown * 100).toFixed(1)}% exceeded limit ${(this.config.maxDrawdownPercent * 100).toFixed(1)}% — trading paused`,
+        );
+        logger.warn('Trading auto-paused due to max drawdown breach', {
+          drawdown: this.currentDrawdown,
+          limit: this.config.maxDrawdownPercent,
+        });
+      }
+      return {
+        approved: false,
+        reason: `max drawdown ${(this.currentDrawdown * 100).toFixed(1)}% exceeded ${(this.config.maxDrawdownPercent * 100).toFixed(1)}% limit`,
+      };
+    }
+    return { approved: true };
+  }
+
   private computeStopLoss(side: string, entryPrice: number): number {
     return computeStopLossPrice(side, entryPrice, this.config.defaultStopLossPercent);
+  }
+
+  /**
+   * Resolves the stop-loss price for a potential trade. Uses the configured
+   * dynamic mode (ATR / volatility) when data is available, otherwise falls
+   * back to the fixed `defaultStopLossPercent`. Dynamic stops are clamped to the
+   * safety bands in {@link ./exit-strategies} so risk never exceeds the
+   * configured ceiling.
+   */
+  private resolveStopLoss(
+    side: 'BUY' | 'SELL' | string,
+    entryPrice: number,
+    ctx?: MarketContext,
+  ): number {
+    const s: 'BUY' | 'SELL' = side === 'BUY' ? 'BUY' : 'SELL';
+    const common = {
+      side: s,
+      entryPrice,
+      currentPrice: entryPrice,
+      atrValue: ctx?.atrValue,
+      high: ctx?.high,
+      low: ctx?.low,
+      close: ctx?.close,
+      atrMultiplier: this.config.atrStopMultiplier,
+      maxStopPercent: this.config.defaultStopLossPercent * 2.5,
+    };
+    if (this.config.dynamicStopLoss === 'atr') {
+      return computeAtrStopLoss(common);
+    }
+    if (this.config.dynamicStopLoss === 'volatility') {
+      return computeVolatilityStopLoss(common);
+    }
+    return this.computeStopLoss(side, entryPrice);
+  }
+
+  /**
+   * Resolves the take-profit price. Uses the dynamic ATR projection when
+   * enabled, otherwise the fixed 2R default. Always preserves at least the
+   * configured minimum reward:risk ratio.
+   */
+  private resolveTakeProfit(
+    side: 'BUY' | 'SELL' | string,
+    entryPrice: number,
+    stopLoss: number,
+    ctx?: MarketContext,
+  ): number {
+    const s = side === 'BUY' ? 'BUY' : 'SELL';
+    if (this.config.dynamicTakeProfit === 'atr') {
+      return computeDynamicTakeProfit({
+        side: s,
+        entryPrice,
+        stopLoss,
+        minRewardRisk: this.config.minRewardRiskRatio,
+        atrMultiplier: this.config.atrTakeProfitMultiplier,
+        atrValue: ctx?.atrValue,
+        maxTpPercent: this.config.defaultStopLossPercent * 6,
+      });
+    }
+    return computeTakeProfitPrice(s, entryPrice, stopLoss);
   }
 
   private computeRewardRisk(
@@ -906,6 +1017,11 @@ export class RiskManager {
         value = parsed.totalEquity;
       }
       if (value !== null && Number.isFinite(value)) {
+        // Track peak equity for drawdown protection.
+        if (value > this.peakEquity) this.peakEquity = value;
+        if (this.peakEquity > 0 && value < this.peakEquity) {
+          this.currentDrawdown = (this.peakEquity - value) / this.peakEquity;
+        }
         this.balanceCache = { value, ts: now };
       } else {
         this.balanceCache = null;

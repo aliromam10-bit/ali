@@ -3,6 +3,11 @@ import { type RiskManager } from '../risk';
 import { type TradeRecord } from '../risk/types';
 import { logger } from '../utils';
 import { ReasoningFeed } from '../reasoning/feed';
+import {
+  computeTrailingStop,
+  defaultPartialTpLadder,
+  computePartialTpLevels,
+} from '../risk/exit-strategies';
 
 export interface MonitorConfig {
   /** Poll interval for price/SL adjustments, in ms. */
@@ -13,6 +18,8 @@ export interface MonitorConfig {
   beBufferPercent: number;
   /** Open orders older than this (ms) are treated as stale and cancelled. */
   staleOrderTtlMs: number;
+  /** Enable partial take-profit scaling out of winners. */
+  partialTakeProfitEnabled: boolean;
 }
 
 export const defaultMonitorConfig: MonitorConfig = {
@@ -20,6 +27,7 @@ export const defaultMonitorConfig: MonitorConfig = {
   trailingMultiple: 1.5,
   beBufferPercent: 0.001,
   staleOrderTtlMs: 10 * 60_000,
+  partialTakeProfitEnabled: true,
 };
 
 /**
@@ -39,6 +47,10 @@ export class PositionMonitor {
   private readonly breakeven = new Set<string>();
   private readonly trailBaseRisk = new Map<string, number>();
   private readonly orderSeen = new Map<string, number>();
+  /** Symbols for which the partial-TP ladder has been fully executed. */
+  private readonly partialTpDone = new Set<string>();
+  /** Next partial-TP level index per symbol. */
+  private readonly partialTpIndex = new Map<string, number>();
   private timer: ReturnType<typeof setInterval> | null = null;
 
   constructor(
@@ -69,6 +81,8 @@ export class PositionMonitor {
     this.breakeven.delete(symbol);
     this.trailBaseRisk.delete(symbol);
     this.orderSeen.delete(symbol);
+    this.partialTpDone.delete(symbol);
+    this.partialTpIndex.delete(symbol);
   }
 
   async tick(): Promise<void> {
@@ -130,9 +144,13 @@ export class PositionMonitor {
     // 2) Trail the stop once at breakeven.
     if (this.breakeven.has(pos.symbol)) {
       const baseRisk = this.trailBaseRisk.get(pos.symbol) ?? riskDist;
-      const trailDist = this.config.trailingMultiple * baseRisk;
-      const candidate = isLong ? price - trailDist : price + trailDist;
-      const improved = isLong ? candidate > pos.stopLoss! : candidate < pos.stopLoss!;
+      const { stop: candidate, improved } = computeTrailingStop(
+        pos.side,
+        price,
+        baseRisk,
+        pos.stopLoss!,
+        this.config.trailingMultiple,
+      );
       if (improved) {
         await this.updateStop(pos, candidate);
         pos.stopLoss = candidate;
@@ -143,6 +161,72 @@ export class PositionMonitor {
         });
       }
     }
+
+    // 3) Partial take-profit scaling out of winners (never increases risk).
+    if (
+      this.config.partialTakeProfitEnabled &&
+      !this.partialTpDone.has(pos.symbol) &&
+      inProfit &&
+      profitDist >= riskDist
+    ) {
+      await this.maybePartialTakeProfit(pos, price, riskDist);
+    }
+  }
+
+  /**
+   * Scales out of a winning position at the next partial-TP ladder level. Uses
+   * the reduce-only position-shrinking API so the remaining risk is always
+   * smaller than the original. Reuses {@link ./risk/exit-strategies}.
+   */
+  private async maybePartialTakeProfit(
+    pos: TradeRecord,
+    price: number,
+    baseRisk: number,
+  ): Promise<void> {
+    if (this.partialTpDone.has(pos.symbol)) return;
+    const idx = this.partialTpIndex.get(pos.symbol) ?? 0;
+    const ladder = defaultPartialTpLadder();
+    const levels = computePartialTpLevels(pos.side, pos.entryPrice, baseRisk, ladder);
+    if (idx >= levels.length) {
+      this.partialTpDone.add(pos.symbol);
+      return;
+    }
+    const level = levels[idx];
+    const isLong = pos.side === 'BUY';
+    const reached = isLong ? price >= level.price : price <= level.price;
+    if (!reached) return;
+
+    try {
+      const result = await this.connector.scalePosition(pos.symbol, pos.side, level.fraction);
+      if (result.ok) {
+        const remaining = (pos.positionSize *= 1 - level.fraction);
+        this.feed.push(
+          'RISK',
+          `💰 Partial TP on ${pos.symbol} — closed ${(level.fraction * 100).toFixed(0)}% at ~$${price.toFixed(2)} (${level.rMultiple}R), ${((1 - level.fraction) * 100).toFixed(0)}% remaining`,
+          pos.symbol,
+        );
+        logger.info('PositionMonitor: partial TP executed', {
+          symbol: pos.symbol,
+          fraction: level.fraction,
+          price,
+          remainingSize: remaining,
+        });
+      } else {
+        logger.warn('PositionMonitor: partial TP rejected by exchange', {
+          symbol: pos.symbol,
+          error: result.message,
+        });
+      }
+    } catch (err) {
+      logger.warn('PositionMonitor: partial TP failed', {
+        symbol: pos.symbol,
+        error: (err as Error).message,
+      });
+    }
+
+    const nextIdx = idx + 1;
+    if (nextIdx >= levels.length) this.partialTpDone.add(pos.symbol);
+    else this.partialTpIndex.set(pos.symbol, nextIdx);
   }
 
   private async updateStop(pos: TradeRecord, newSl: number): Promise<void> {

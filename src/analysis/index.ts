@@ -3,6 +3,9 @@ import { ema, rsi, macd, adx, atr, bollinger, roc } from '../strategy/indicators
 import { supertrend } from './supertrend';
 import { ichimoku } from './ichimoku';
 import { volumeProfile } from './volume-profile';
+import { computeMarketProfile } from './market-profile';
+import { computeOrderFlow } from './order-flow';
+import { detectFairValueGaps } from './smc-analytics';
 import { clamp } from '../utils';
 
 export interface AdvancedAnalysis {
@@ -31,6 +34,30 @@ export interface AdvancedAnalysis {
     vah: number | null;
     val: number | null;
     imbalance: string;
+  };
+  /** Detailed market profile (POC/VAH/VAL built from the price histogram). */
+  marketProfile: {
+    pocPrice: number | null;
+    vah: number | null;
+    val: number | null;
+    valueAreaFraction: number;
+    totalVolume: number;
+  } | null;
+  /** Order-flow analytics: CVD, delta, volume imbalance. */
+  orderFlow: {
+    cvd: number;
+    netDelta: number;
+    cvdTrend: number;
+    imbalance: number;
+    diverging: boolean;
+  } | null;
+  /** Unmitigated fair value gaps detected in the window. */
+  fvg: {
+    bullish: number;
+    bearish: number;
+    unmitigated: number;
+    topBullGap: number | null;
+    topBearGap: number | null;
   };
   support: number | null;
   resistance: number | null;
@@ -94,6 +121,9 @@ export function runAdvancedAnalysis(candles: RawCandle[]): AdvancedAnalysis {
   const ichi = enough(80) ? ichimoku(highs, lows, closes) : null;
 
   const vp = enough(20) ? volumeProfile(highs, lows, closes, volumes) : null;
+  const mp = enough(20) ? computeMarketProfile(candles, 24, 0.7) : null;
+  const flow = enough(20) ? computeOrderFlow(candles, 60) : null;
+  const fvgs = detectFairValueGaps(candles, { lookback: 60 });
 
   const totalVol = volumes.reduce((s, v) => s + v, 0) || 1;
   const vwapVal =
@@ -217,6 +247,37 @@ export function runAdvancedAnalysis(candles: RawCandle[]): AdvancedAnalysis {
       vah: vp?.vah ?? null,
       val: vp?.val ?? null,
       imbalance: vp?.imbalance ?? 'neutral',
+    },
+    marketProfile: mp
+      ? {
+          pocPrice: mp.pocPrice,
+          vah: mp.vah,
+          val: mp.val,
+          valueAreaFraction: mp.valueAreaFraction,
+          totalVolume: mp.totalVolume,
+        }
+      : null,
+    orderFlow: flow
+      ? {
+          cvd: flow.cvd,
+          netDelta: flow.netDelta,
+          cvdTrend: flow.cvdTrend,
+          imbalance: flow.imbalance,
+          diverging: flow.diverging,
+        }
+      : null,
+    fvg: {
+      bullish: fvgs.filter((f) => f.direction === 'bull').length,
+      bearish: fvgs.filter((f) => f.direction === 'bear').length,
+      unmitigated: fvgs.filter((f) => !f.mitigated).length,
+      topBullGap:
+        fvgs
+          .filter((f) => f.direction === 'bull' && !f.mitigated)
+          .sort((a, b) => b.index - a.index)[0]?.gapLow ?? null,
+      topBearGap:
+        fvgs
+          .filter((f) => f.direction === 'bear' && !f.mitigated)
+          .sort((a, b) => b.index - a.index)[0]?.gapHigh ?? null,
     },
     support,
     resistance,

@@ -31,6 +31,7 @@ import { VolatilityContractionStrategy } from './strategy/volatility-contraction
 import { ObvConfirmationStrategy } from './strategy/obv-confirmation';
 import { VolumeBreakoutStrategy } from './strategy/volume-breakout';
 import { MultiTimeframeConfirmationStrategy } from './strategy/multi-timeframe';
+import { MultiTimeframeConfirmationStrategy as MultiTimeframeV2Strategy } from './strategy/multi-timeframe-v2';
 import { ConfirmationStrategy } from './strategy/confirmations';
 import { RiskManager } from './risk';
 import { OrderExecutor } from './execution';
@@ -52,6 +53,10 @@ import { MarketScanner } from './scanner';
 import { MarketIntelligence } from './intelligence';
 import { LearningEngine } from './learning/engine';
 import { PortfolioManager } from './portfolio';
+import { NewsFilter } from './intelligence/news';
+import { AiTradeJournal } from './learning/journal';
+import { PositionScaler } from './position/scaler';
+import { PerformanceAnalyticsService } from './analytics/performance';
 import { HealthCheck } from './health';
 import { runAdvancedAnalysis, computeConfidenceScore } from './analysis';
 
@@ -125,6 +130,16 @@ async function main() {
   const telegram = new TelegramNotifier(config.telegram.botToken, config.telegram.chatId);
   const positionMonitor = new PositionMonitor(connector, riskManager);
 
+  // --- Advanced risk / analytics services (production-grade features) --------
+  const newsFilter = new NewsFilter();
+  const tradeJournal = new AiTradeJournal();
+  const positionScaler = new PositionScaler(connector, riskManager);
+  const performanceAnalytics = new PerformanceAnalyticsService(tradeJournal, riskManager);
+  // Cap total portfolio exposure at the allocated capital × leverage (safety).
+  // We only know the live balance after connect, so seed a conservative cap and
+  // tighten it once the balance is fetched in the trade loop.
+  portfolio.setMaxTotalExposureUsd(0);
+
   // Report scheduling
   let lastDailyReport = '';
   let lastWeeklyReport = '';
@@ -179,6 +194,25 @@ async function main() {
         ];
         telegram.weeklyReport(lines);
       }
+
+      // Performance-analytics snapshot (reuses the AI trade journal).
+      try {
+        const snap = performanceAnalytics.compute();
+        const best = snap.bestConditions[0];
+        const worst = snap.worstConditions[0];
+        logger.info('PERFORMANCE ANALYTICS', {
+          trades: snap.totalTrades,
+          winRate: +(snap.winRate * 100).toFixed(1),
+          profitFactor: +snap.profitFactor.toFixed(2),
+          sharpe: +snap.sharpe.toFixed(2),
+          maxDrawdown: +(snap.maxDrawdown * 100).toFixed(1) + '%',
+          totalPnl: snap.totalPnl.toFixed(2),
+          bestCondition: best ? `${best.key}=${best.value} (edge ${best.edge})` : 'n/a',
+          worstCondition: worst ? `${worst.key}=${worst.value} (edge ${worst.edge})` : 'n/a',
+        });
+      } catch (err) {
+        logger.warn('Performance analytics snapshot failed', { error: (err as Error).message });
+      }
     },
     60 * 60 * 1000,
   ); // Check every hour
@@ -197,6 +231,7 @@ async function main() {
     new ObvConfirmationStrategy(),
     new VolumeBreakoutStrategy(),
     new MultiTimeframeConfirmationStrategy(connector, tradingConfig),
+    new MultiTimeframeV2Strategy(connector, tradingConfig),
     new ConfirmationStrategy(),
   ];
 
@@ -396,7 +431,9 @@ async function main() {
   const rt = dashboard.getRealtime();
   rt.on('ticker', (t: any) => {
     const sym = t.symbol || '';
-    portfolio.updateTicker(normalizeSymbol(sym), t.lastPrice || 0);
+    const norm = normalizeSymbol(sym);
+    portfolio.updateTicker(norm, t.lastPrice || 0);
+    portfolio.recordReturn(norm, t.lastPrice || 0);
   });
 
   rt.on('sl_tp_hit', (hit: ProtectiveOrderHit) => {
@@ -555,6 +592,8 @@ async function main() {
       marketRegime: tradeResult.marketRegime,
       confidence: tradeResult.confidence,
     });
+    // AI Trade Journal: persist + learn from every closed trade.
+    tradeJournal.recordTrade(tradeResult);
     appendTrade(tradeResult);
     lastTradeTimestamp = Date.now();
   }
@@ -820,6 +859,16 @@ async function main() {
           continue;
         }
 
+        // Economic-news filter: never open into a high-impact news window.
+        const newsBlock = newsFilter.shouldBlock(symbol);
+        if (newsBlock.blocked) {
+          logger.debug('Trade blocked by economic-news filter', {
+            symbol,
+            reason: newsBlock.reason,
+          });
+          continue;
+        }
+
         const voteResult = await engine.evaluate(symbol, sanitizedData);
         dashboard.pushAuditRecord(voteResult.auditRecord);
         dashboard.setStrategyPerformances(engine.getStrategyPerformances());
@@ -965,12 +1014,24 @@ async function main() {
           continue;
         }
 
+        const candlesForRisk = sanitizedData.candles;
+        const highsForRisk = candlesForRisk.map((c) => c.high);
+        const lowsForRisk = candlesForRisk.map((c) => c.low);
+        const closesForRisk = candlesForRisk.map((c) => c.close);
         const riskResult = await riskManager.evaluate(voteResult.signal, entryPrice, {
           spreadPercent,
           allowReverse: !!isReverse,
+          high: highsForRisk,
+          low: lowsForRisk,
+          close: closesForRisk,
         });
 
         const balance = await riskManager.getBalance();
+        // Tighten the portfolio total-exposure cap to allocated capital × leverage.
+        if (balance?.totalEquity) {
+          const allocated = balance.totalEquity * (riskConfig.capitalAllocationPercent / 100);
+          portfolio.setMaxTotalExposureUsd(allocated * riskConfig.leverage);
+        }
         logger.info('>>> LIVE TRACE: RISK EVALUATION', {
           coin: symbol,
           signal: voteResult.signal.type,
@@ -1129,6 +1190,22 @@ async function main() {
     5 * 60 * 1000,
   );
 
+  // --- Smart position scaling: opportunistically add to winning positions ----
+  const scalerInterval = setInterval(async () => {
+    if (stopped) return;
+    if (!rt.isConnected()) return;
+    try {
+      const positions = riskManager.getOpenPositions();
+      for (const pos of positions) {
+        const ticker = rt.getLatestTicker(pos.symbol);
+        const price = ticker?.lastPrice ?? 0;
+        if (price > 0) await positionScaler.evaluateScaleIn(pos, price);
+      }
+    } catch (err) {
+      logger.warn('Position scaler tick failed', { error: (err as Error).message });
+    }
+  }, 60 * 1000);
+
   let shuttingDown = false;
   async function shutdown(signal: string): Promise<void> {
     if (shuttingDown) return;
@@ -1139,6 +1216,7 @@ async function main() {
     if (connectRetry) clearInterval(connectRetry);
     clearInterval(staleCheckInterval);
     clearInterval(reportInterval);
+    clearInterval(scalerInterval);
     clearInterval(syncInterval);
 
     scanner.stop();

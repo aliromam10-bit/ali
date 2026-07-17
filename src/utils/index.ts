@@ -98,6 +98,7 @@ export {
   safeToFixed,
   roundToStep,
   kellyFraction,
+  pearson,
 } from './helpers';
 export {
   toCanonicalSymbol,

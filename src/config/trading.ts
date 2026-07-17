@@ -9,6 +9,7 @@ export const TREND_STRATEGIES = [
   'adx_trend',
   'atr_breakout',
   'multi_timeframe',
+  'multi_timeframe_v2',
   'roc_momentum',
 ];
 export const MEAN_REVERSION_STRATEGIES = [
@@ -32,6 +33,11 @@ export interface TradingConfig {
     lowerTimeframe: string;
     middleTimeframe: string;
     higherTimeframe: string;
+    /** Optional short-term anchors (1m/5m) for scalping-grade confirmation. */
+    ultraShortTimeframe: string;
+    shortTimeframe: string;
+    /** Minimum number of timeframes that must agree for a signal (1..4). */
+    minAgreement: number;
   };
   manipulation: {
     spoofingThreshold: number;
@@ -61,6 +67,7 @@ export const defaultTradingConfig: TradingConfig = {
     { name: 'obv_confirmation', weight: 0.7 },
     { name: 'volume_breakout', weight: 0.8 },
     { name: 'multi_timeframe', weight: 0.9 },
+    { name: 'multi_timeframe_v2', weight: 1.1 },
     { name: 'confirmation_engine', weight: 3.0 },
   ],
   consensusThreshold: 0.6,
@@ -74,6 +81,9 @@ export const defaultTradingConfig: TradingConfig = {
     lowerTimeframe: '15m',
     middleTimeframe: '1h',
     higherTimeframe: '4h',
+    ultraShortTimeframe: '1m',
+    shortTimeframe: '5m',
+    minAgreement: 3,
   },
   manipulation: {
     spoofingThreshold: 5,

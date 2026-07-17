@@ -20,6 +20,8 @@ export { VolatilityContractionStrategy } from './volatility-contraction';
 export { ObvConfirmationStrategy } from './obv-confirmation';
 export { VolumeBreakoutStrategy } from './volume-breakout';
 export { MultiTimeframeConfirmationStrategy } from './multi-timeframe';
+export { MultiTimeframeConfirmationStrategy as MultiTimeframeV2Strategy } from './multi-timeframe-v2';
+
 export {
   ema,
   sma,

@@ -22,6 +22,28 @@ export interface RiskConfig {
   haltAfterConsecutiveLosses: number;
   /** ...and remain halted until the next UTC day. */
   haltUntilNextUtcDay: boolean;
+  /**
+   * Dynamic stop-loss mode: 'fixed' uses `defaultStopLossPercent`; 'atr' sizes
+   * the stop as `atrStopMultiplier` × ATR; 'volatility' sizes it from realized
+   * volatility. All modes honor the safety caps in `RiskManager.evaluate`.
+   */
+  dynamicStopLoss: 'fixed' | 'atr' | 'volatility';
+  /** ATR multiplier used when `dynamicStopLoss` is 'atr'. */
+  atrStopMultiplier: number;
+  /** Dynamic take-profit: 'fixed' = 2×risk; 'atr' projects TP from ATR. */
+  dynamicTakeProfit: 'fixed' | 'atr';
+  /** ATR multiplier for the dynamic TP distance. */
+  atrTakeProfitMultiplier: number;
+  /** Enable partial take-profit laddering when scaling out of winners. */
+  partialTakeProfitEnabled: boolean;
+  /**
+   * Maximum account drawdown (fraction of peak equity) before trading is
+   * auto-paused. 0 disables the drawdown guard (daily-loss limit still applies).
+   */
+  maxDrawdownPercent: number;
+  /** When true, the bot auto-pauses all trading on a max-drawdown breach or
+   *  consecutive-loss halt until manually resumed or the next UTC day. */
+  autoPauseEnabled: boolean;
   /** Orders open longer than this (ms) are considered stale and auto-cancelled. */
   staleOrderMaxAgeMs: number;
   /** Hard cap on the number of entries (new positions) allowed per UTC day. */
@@ -63,6 +85,13 @@ export const defaultRiskConfig: RiskConfig = {
   capitalAllocationPercent: 100,
   haltAfterConsecutiveLosses: 3,
   haltUntilNextUtcDay: true,
+  dynamicStopLoss: 'fixed',
+  atrStopMultiplier: 1.5,
+  dynamicTakeProfit: 'fixed',
+  atrTakeProfitMultiplier: 2,
+  partialTakeProfitEnabled: true,
+  maxDrawdownPercent: 0.15,
+  autoPauseEnabled: true,
   staleOrderMaxAgeMs: 5 * 60 * 1000,
   maxTradesPerDay: 5,
   maxLosingTradesPerDay: 3,

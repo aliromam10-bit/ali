@@ -68,3 +68,25 @@ export function kellyFraction(winRate: number, winLossRatio: number, maxFraction
   if (k <= 0) return 0;
   return clamp(k, 0, maxFraction);
 }
+
+/** Pearson correlation coefficient of two equal-ish length series. Returns 0 on insufficient data. */
+export function pearson(a: number[], b: number[]): number {
+  const n = Math.min(a.length, b.length);
+  if (n < 2) return 0;
+  const x = a.slice(-n);
+  const y = b.slice(-n);
+  const mx = x.reduce((s, v) => s + v, 0) / n;
+  const my = y.reduce((s, v) => s + v, 0) / n;
+  let num = 0;
+  let dx = 0;
+  let dy = 0;
+  for (let i = 0; i < n; i++) {
+    const a1 = x[i] - mx;
+    const b1 = y[i] - my;
+    num += a1 * b1;
+    dx += a1 * a1;
+    dy += b1 * b1;
+  }
+  const den = Math.sqrt(dx * dy);
+  return den === 0 ? 0 : clamp(num / den, -1, 1);
+}
