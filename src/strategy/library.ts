@@ -1,6 +1,7 @@
 import { type IStrategy, type TradeSignal } from './types';
 import { type RawCandle, type SanitizedData } from '../data/types';
 import { atr, bollinger, ema, macd, rsi, roc, sma, stddev } from './indicators';
+import { clamp } from '../utils';
 
 function closes(candles: RawCandle[]): number[] {
   return candles.map((c) => c.close);
@@ -24,7 +25,7 @@ function signal(
     symbol,
     timestamp: Date.now(),
     strategy,
-    confidence: +Math.max(0, Math.min(1, confidence)).toFixed(3),
+    confidence: +clamp(confidence, 0, 1).toFixed(3),
     reason,
     id: `${strategy}:${type}:${Date.now()}`,
     metadata: { reason },

@@ -35,9 +35,7 @@ export class TradeGuard {
   private readonly activeTrades = new Map<string, ActiveTrade>();
   private readonly cooldowns = new Map<string, number>();
   private readonly seenOrderIds = new Set<string>();
-  private readonly seenExecutionIds = new Set<string>();
   private readonly seenSignalIds = new Set<string>();
-  private readonly notifiedKeys = new Map<string, number>();
   private isPlacingOrder = false;
 
   constructor(cooldownMs: number = DEFAULT_COOLDOWN_MS) {
@@ -77,16 +75,6 @@ export class TradeGuard {
     this.seenOrderIds.add(orderId);
   }
 
-  hasSeenExecutionId(executionId: string): boolean {
-    return !!executionId && this.seenExecutionIds.has(executionId);
-  }
-
-  markExecutionId(executionId: string): void {
-    if (!executionId) return;
-    if (this.seenExecutionIds.size >= MAX_SEEN_IDS) this.seenExecutionIds.clear();
-    this.seenExecutionIds.add(executionId);
-  }
-
   // ---------------------------------------------------------------------------
   // Per-signal deduplication
   // ---------------------------------------------------------------------------
@@ -99,25 +87,6 @@ export class TradeGuard {
     if (!signalId) return;
     if (this.seenSignalIds.size >= MAX_SEEN_IDS) this.seenSignalIds.clear();
     this.seenSignalIds.add(signalId);
-  }
-
-  // ---------------------------------------------------------------------------
-  // Notification deduplication
-  // ---------------------------------------------------------------------------
-
-  /**
-   * Returns true exactly once per `key` within `ttlMs`. Subsequent calls for the
-   * same key (before the TTL expires) return false so notifications are not repeated.
-   */
-  shouldNotify(key: string, ttlMs: number = this.cooldownMs): boolean {
-    const now = Date.now();
-    const expiresAt = this.notifiedKeys.get(key);
-    if (expiresAt !== undefined && expiresAt > now) {
-      return false;
-    }
-    if (this.notifiedKeys.size >= 2000) this.notifiedKeys.clear();
-    this.notifiedKeys.set(key, now + ttlMs);
-    return true;
   }
 
   // ---------------------------------------------------------------------------
@@ -297,9 +266,7 @@ export class TradeGuard {
     this.activeTrades.clear();
     this.cooldowns.clear();
     this.seenOrderIds.clear();
-    this.seenExecutionIds.clear();
     this.seenSignalIds.clear();
-    this.notifiedKeys.clear();
     this.isPlacingOrder = false;
   }
 }

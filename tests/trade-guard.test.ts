@@ -82,16 +82,4 @@ describe('TradeGuard', () => {
     guard.markOrderId('o1');
     expect(guard.hasSeenOrderId('o1')).toBe(true);
   });
-
-  it('deduplicates execution ids', () => {
-    expect(guard.hasSeenExecutionId('e1')).toBe(false);
-    guard.markExecutionId('e1');
-    expect(guard.hasSeenExecutionId('e1')).toBe(true);
-  });
-
-  it('notifies only once per key within the TTL', () => {
-    expect(guard.shouldNotify('sl_tp:BTCUSDT:e1')).toBe(true);
-    expect(guard.shouldNotify('sl_tp:BTCUSDT:e1')).toBe(false);
-    expect(guard.shouldNotify('sl_tp:BTCUSDT:e2')).toBe(true);
-  });
 });

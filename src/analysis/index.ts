@@ -3,6 +3,7 @@ import { ema, rsi, macd, adx, atr, bollinger, roc } from '../strategy/indicators
 import { supertrend } from './supertrend';
 import { ichimoku } from './ichimoku';
 import { volumeProfile } from './volume-profile';
+import { clamp } from '../utils';
 
 export interface AdvancedAnalysis {
   ema20: number | null;
@@ -187,7 +188,7 @@ export function runAdvancedAnalysis(candles: RawCandle[]): AdvancedAnalysis {
 
   if (signals > 0) {
     confidence = +(confidence / Math.max(signals, 1) + 0.5).toFixed(4);
-    confidence = Math.max(0, Math.min(1, confidence));
+    confidence = clamp(confidence, 0, 1);
   }
 
   return {
@@ -253,7 +254,7 @@ export function computeConfidenceScore(analysis: AdvancedAnalysis): number {
   if (analysis.volumeProfile.imbalance === 'buy') score += 5;
   else if (analysis.volumeProfile.imbalance === 'sell') score -= 5;
 
-  score = Math.max(0, Math.min(100, score));
+  score = clamp(score, 0, 100);
   return score;
 }
 

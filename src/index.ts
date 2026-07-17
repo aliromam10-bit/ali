@@ -1,5 +1,5 @@
 import './env-loader';
-import { logger, computePnl } from './utils';
+import { logger, computePnl, toCanonicalSymbol, baseFromSymbol } from './utils';
 import { ReasoningFeed } from './reasoning/feed';
 import { loadConfig } from './config';
 import { loadSettings, saveSettings } from './config/settings';
@@ -343,18 +343,7 @@ async function main() {
 
   /** Normalizes a symbol from various WS formats to the canonical form (e.g. BTC/USDT:USDT). */
   function normalizeSymbol(raw: string): string {
-    if (!raw) return '';
-    // Already in canonical form: BTC/USDT:USDT
-    if (/^[A-Z]+\/USDT:USDT$/.test(raw)) return raw;
-    // Bybit WS sends bare symbols like BTCUSDT — convert to canonical form
-    const bare = raw.replace(/[:/]/g, '');
-    if (bare.endsWith('USDT')) {
-      const base = bare.slice(0, -4);
-      return `${base}/USDT:USDT`;
-    }
-    // Fallback: return as-is with canonical suffix
-    if (!raw.includes('/')) return `${raw}/USDT:USDT`;
-    return raw;
+    return toCanonicalSymbol(raw);
   }
 
   /** Finds a local position matching a WS event symbol (handles format differences). */
@@ -362,7 +351,7 @@ async function main() {
     const norm = normalizeSymbol(symbol);
     const positions = riskManager.getOpenPositions();
     return positions.find(
-      (p) => p.symbol === norm || p.symbol.endsWith(norm.replace('/USDT:USDT', '')),
+      (p) => p.symbol === norm || p.symbol.startsWith(`${baseFromSymbol(norm)}/`),
     );
   }
 
@@ -872,7 +861,30 @@ async function main() {
             coin: symbol,
           });
 
-          riskManager.closePosition(symbol, 0, 'reverse_close');
+          // Record the closed (reversed) trade so the AI Brain, Learning Engine
+          // and trade history always capture every exit. The WS `position_closed`
+          // handler keys off the risk-manager's open positions, so we record here
+          // BEFORE removing local state (the later removal makes the WS event a
+          // no-op, preventing a double record).
+          const exitTicker = dashboard.getRealtime().getLatestTicker(symbol);
+          const reverseExitPrice = exitTicker?.lastPrice ?? existingPosition!.entryPrice;
+          const reversePnl = computePnl(
+            existingPosition!.side,
+            existingPosition!.entryPrice,
+            reverseExitPrice,
+            existingPosition!.positionSize,
+          );
+          recordClosedTrade(
+            symbol,
+            existingPosition!.side,
+            existingPosition!.entryPrice,
+            existingPosition!.positionSize,
+            reverseExitPrice,
+            reversePnl,
+            'reverse_close',
+          );
+
+          riskManager.closePosition(symbol, reversePnl, 'reverse_close');
           tradeGuard.closePosition(symbol);
           positionMonitor.forget(symbol);
           positionContributingStrategies.delete(symbol);
@@ -1107,6 +1119,7 @@ async function main() {
     marketIntelligence.stop();
     learningEngine.stop();
     healthCheck.stop();
+    positionMonitor.stop();
 
     try {
       dashboard.stop();

@@ -86,10 +86,6 @@ export interface BacktestReport {
   validation: ValidationResult;
 }
 
-export interface ParamSpace {
-  [param: string]: number[];
-}
-
 export interface Report {
   period: 'daily' | 'weekly' | 'monthly';
   generatedAt: number;

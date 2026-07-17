@@ -1,6 +1,6 @@
 import { type StrategyRegistry } from './registry';
 import { rankStrategies } from './ranking';
-import { type AlphaRegime, type Report, type StrategyMeta, type StrategyStatus } from './types';
+import { type AlphaRegime, type Report, type StrategyStatus } from './types';
 
 export interface ReportInputs {
   period: 'daily' | 'weekly' | 'monthly';
@@ -77,8 +77,4 @@ export class ReportGenerator {
   private statusOf(name: string, version: number): StrategyStatus {
     return this.registry.getMeta(name, version)?.status ?? 'candidate';
   }
-}
-
-export function metaKey(m: StrategyMeta): string {
-  return `${m.name}@v${m.version}`;
 }

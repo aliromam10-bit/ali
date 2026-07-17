@@ -1,5 +1,6 @@
 import { type RiskManager } from '../risk';
 import { ReasoningFeed } from '../reasoning/feed';
+import { baseFromSymbol } from '../utils';
 
 export interface PortfolioState {
   totalEquity: number;
@@ -140,8 +141,8 @@ export class PortfolioManager {
 
     for (let i = 0; i < symbols.length; i++) {
       for (let j = i + 1; j < symbols.length; j++) {
-        const baseI = symbols[i].replace('/USDT:USDT', '').replace('USDT', '');
-        const baseJ = symbols[j].replace('/USDT:USDT', '').replace('USDT', '');
+        const baseI = baseFromSymbol(symbols[i]);
+        const baseJ = baseFromSymbol(symbols[j]);
         if (baseI === baseJ) {
           correlated++;
         }

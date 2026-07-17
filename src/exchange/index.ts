@@ -8,7 +8,7 @@ import ccxt, {
   type Trade,
 } from 'ccxt';
 import { type AppConfig } from '../config';
-import { logger } from '../utils';
+import { logger, toBybitSymbol, toPerpSymbol } from '../utils';
 import { sleep } from '../utils/helpers';
 
 /** A position currently open on the exchange. */
@@ -102,7 +102,7 @@ export class BybitConnector {
     const leverage = this.config.bybit.leverage;
 
     // Use the perpetual symbol (BTC/USDT:USDT) for setLeverage
-    const perpSymbol = symbol.includes(':') ? symbol : symbol + ':USDT';
+    const perpSymbol = toPerpSymbol(symbol);
 
     try {
       await this.exchange.setLeverage(leverage, perpSymbol);
@@ -131,7 +131,7 @@ export class BybitConnector {
   }
 
   private toBybitSymbol(symbol: string): string {
-    return symbol.replace('/', '').replace(/:\w+$/, '');
+    return toBybitSymbol(symbol);
   }
 
   private async signedPost(

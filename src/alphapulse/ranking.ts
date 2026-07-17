@@ -9,6 +9,7 @@ import {
   winRate,
 } from './metrics';
 import { type StrategyMetrics } from './types';
+import { clamp } from '../utils';
 
 /** Build a full metrics snapshot from a per-trade PnL series + equity curve. */
 export function computeMetrics(returns: number[], equityCurve: number[]): StrategyMetrics {
@@ -32,8 +33,7 @@ export function computeMetrics(returns: number[], equityCurve: number[]): Strate
  * the strategy is competitive, then combined. Higher is better.
  */
 export function compositeScore(m: Omit<StrategyMetrics, 'compositeScore'>): number {
-  const norm = (v: number, lo: number, hi: number): number =>
-    Math.max(0, Math.min(1, (v - lo) / (hi - lo)));
+  const norm = (v: number, lo: number, hi: number): number => clamp((v - lo) / (hi - lo), 0, 1);
 
   const s = norm(m.sharpe, 0, 3);
   const so = norm(m.sortino, 0, 4);

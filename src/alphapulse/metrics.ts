@@ -1,5 +1,7 @@
 /** Pure statistical helpers used to rank strategies. No side effects. */
 
+import { clamp } from '../utils';
+
 export function mean(xs: number[]): number {
   if (xs.length === 0) return 0;
   return xs.reduce((a, b) => a + b, 0) / xs.length;
@@ -69,7 +71,7 @@ export function stability(returns: number[]): number {
   const sd = stdDev(returns);
   if (m === 0) return 0;
   const cv = Math.abs(sd / m);
-  return Math.max(0, Math.min(1, 1 / (1 + cv)));
+  return clamp(1 / (1 + cv), 0, 1);
 }
 
 /**
@@ -82,7 +84,7 @@ export function tTestPValue(returns: number[]): number {
   if (sd === 0) return 1;
   const t = mean(returns) / (sd / Math.sqrt(returns.length));
   const p = 2 * (1 - normalCdf(Math.abs(t)));
-  return Math.max(0, Math.min(1, p));
+  return clamp(p, 0, 1);
 }
 
 export const normalCdf = (z: number): number => {
