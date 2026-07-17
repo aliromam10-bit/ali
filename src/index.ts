@@ -72,8 +72,9 @@ async function main() {
     demo: config.bybit.demo,
   };
 
-  const minConfidenceLoaded =
-    riskConfig.demo ? riskConfig.minConfidenceDemo : riskConfig.minConfidence;
+  const minConfidenceLoaded = riskConfig.demo
+    ? riskConfig.minConfidenceDemo
+    : riskConfig.minConfidence;
 
   logger.info('AlphaPulse starting...', {
     demo: config.bybit.demo,
@@ -99,7 +100,7 @@ async function main() {
       config.bybit.demo ? 'DEMO min' : 'LIVE min'
     })`,
     'Risk %': `${(riskConfig.maxRiskPerTrade * 100).toFixed(1)}%`,
-    'Leverage': `${riskConfig.leverage}x`,
+    Leverage: `${riskConfig.leverage}x`,
     'Capital allocation %': `${riskConfig.capitalAllocationPercent}%`,
     'Min position value USD': `$${riskConfig.minPositionSizeUsd}`,
   });

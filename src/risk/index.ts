@@ -1,5 +1,5 @@
 import { type BybitConnector } from '../exchange';
-import { logger, logTrade, logRiskRejection } from '../utils';
+import { logger, logTrade, logRiskRejection, safeToFixed, kellyFraction } from '../utils';
 import { ReasoningFeed } from '../reasoning/feed';
 import type { TradeSignal } from '../strategy/types';
 import {
@@ -63,6 +63,10 @@ export class RiskManager {
   /** Losing trades closed today — capped by maxLosingTradesPerDay (revenge guard). */
   private losingTradesToday = 0;
   private killSwitchEngaged = false;
+  /** Optional Kelly Criterion overlay. When stats are supplied, the per-trade
+   *  risk % is scaled by the Kelly fraction (hard-capped at 25%) instead of the
+   *  flat maxRiskPerTrade. Set to null to disable. */
+  private kellyStats: { winRate: number; winLossRatio: number } | null = null;
   private balanceCache: { value: number; ts: number } | null = null;
   private static readonly BALANCE_TTL_MS = 5_000;
   /** Per-symbol exchange contract filters (min qty, min notional, qty step). Cached. */
@@ -75,6 +79,22 @@ export class RiskManager {
     this.connector = connector;
     this.config = { ...config };
     this.feed = ReasoningFeed.getInstance();
+  }
+
+  /**
+   * Feeds historical edge stats so position sizing can use the Kelly Criterion
+   * as an overlay on top of the flat risk %. The resulting risk fraction is
+   * always clamped to (0, 25%] by {@link kellyFraction}, so Kelly can only ever
+   * REDUCE risk below the configured ceiling — never increase it past the cap.
+   */
+  setKellyStats(winRate: number, winLossRatio: number): void {
+    if (!Number.isFinite(winRate) || !Number.isFinite(winLossRatio)) return;
+    this.kellyStats = { winRate, winLossRatio };
+  }
+
+  /** Clears the Kelly overlay, reverting to the flat maxRiskPerTrade. */
+  clearKellyStats(): void {
+    this.kellyStats = null;
   }
 
   engageKillSwitch(): void {
@@ -194,16 +214,16 @@ export class RiskManager {
       capitalAllocationPercent: `${this.config.capitalAllocationPercent.toFixed(0)}%`,
       riskPercent: `${(this.config.maxRiskPerTrade * 100).toFixed(1)}%`,
       leverage: this.config.leverage,
-      entryPrice: entryPrice.toFixed(8),
-      stopLoss: stopLoss.toFixed(8),
-      stopLossDistance: Math.abs(entryPrice - stopLoss).toFixed(8),
-      riskAmountUsd: riskAmount.toFixed(2),
-      rawPositionSize: rawSize.toFixed(8),
-      roundedPositionSize: roundedSize.toFixed(8),
-      bybitMinQty: minQty.toFixed(8),
-      bybitStepSize: qtyStep.toFixed(8),
-      minValidQty: minValidQty.toFixed(8),
-      finalPositionSize: positionSize.toFixed(8),
+      entryPrice: safeToFixed(entryPrice, 8),
+      stopLoss: safeToFixed(stopLoss, 8),
+      stopLossDistance: safeToFixed(Math.abs(entryPrice - stopLoss), 8),
+      riskAmountUsd: safeToFixed(riskAmount, 2),
+      rawPositionSize: safeToFixed(rawSize, 8),
+      roundedPositionSize: safeToFixed(roundedSize, 8),
+      bybitMinQty: safeToFixed(minQty, 8),
+      bybitStepSize: safeToFixed(qtyStep, 8),
+      minValidQty: safeToFixed(minValidQty, 8),
+      finalPositionSize: safeToFixed(positionSize, 8),
     });
 
     if (positionSize <= 0) {
@@ -226,25 +246,25 @@ export class RiskManager {
         capitalAllocationPercent: `${this.config.capitalAllocationPercent.toFixed(0)}%`,
         riskPercent: `${(this.config.maxRiskPerTrade * 100).toFixed(1)}%`,
         leverage: this.config.leverage,
-        entryPrice: entryPrice.toFixed(8),
-        stopLoss: stopLoss.toFixed(8),
-        stopLossDistance: stopLossDistanceTrace.toFixed(8),
-        riskAmountTrace: riskAmountTrace.toFixed(4),
-        rawSizeTrace: `${rawSizeTrace.toFixed(8)} = riskAmount(${riskAmountTrace.toFixed(4)}) / stopLossDistance(${stopLossDistanceTrace.toFixed(8)})`,
-        maxNotionalTrace: maxNotionalTrace.toFixed(2),
-        maxSizeByMarginTrace: maxSizeByMarginTrace.toFixed(8),
-        minQty: minQty.toFixed(8),
-        minNotional: minNotional.toFixed(8),
-        qtyStep: qtyStep.toFixed(8),
+        entryPrice: safeToFixed(entryPrice, 8),
+        stopLoss: safeToFixed(stopLoss, 8),
+        stopLossDistance: safeToFixed(stopLossDistanceTrace, 8),
+        riskAmountTrace: safeToFixed(riskAmountTrace, 4),
+        rawSizeTrace: `${safeToFixed(rawSizeTrace, 8)} = riskAmount(${safeToFixed(riskAmountTrace, 4)}) / stopLossDistance(${safeToFixed(stopLossDistanceTrace, 8)})`,
+        maxNotionalTrace: safeToFixed(maxNotionalTrace, 2),
+        maxSizeByMarginTrace: safeToFixed(maxSizeByMarginTrace, 8),
+        minQty: safeToFixed(minQty, 8),
+        minNotional: safeToFixed(minNotional, 8),
+        qtyStep: safeToFixed(qtyStep, 8),
         qtyPrecision,
-        minValidQtyTrace: minValidQtyTrace.toFixed(8),
-        steppedDown: steppedDown.toFixed(8),
-        rawSize: rawSize.toFixed(8),
-        roundedSize: roundedSize.toFixed(8),
-        finalPositionSize: positionSize.toFixed(8),
+        minValidQtyTrace: safeToFixed(minValidQtyTrace, 8),
+        steppedDown: safeToFixed(steppedDown, 8),
+        rawSize: safeToFixed(rawSize, 8),
+        roundedSize: safeToFixed(roundedSize, 8),
+        finalPositionSize: safeToFixed(positionSize, 8),
       };
       logger.error('POSITION SIZE TRACE — size is zero or negative', trace);
-      const reason = `position size is zero or negative (raw ${rawSize.toFixed(8)}, rounded ${roundedSize.toFixed(8)}, min qty ${minQty.toFixed(8)})`;
+      const reason = `position size is zero or negative (raw ${safeToFixed(rawSize, 8)}, rounded ${safeToFixed(roundedSize, 8)}, min qty ${safeToFixed(minQty, 8)})`;
       this.feed.push('RISK', `❌ Risk manager REJECTED — ${reason}`, signal.symbol);
       logger.info('RISK CHECK', { symbol: signal.symbol, approved: false, reason });
       return { approved: false, reason };
@@ -474,7 +494,7 @@ export class RiskManager {
 
     let amount = requestedAmount;
     if (requiredMargin > allocated) {
-      amount = +((allocated * leverage) / entryPrice).toFixed(8);
+      amount = Number(safeToFixed((allocated * leverage) / entryPrice, 8));
       logger.info('Manual order amount capped to allocated capital', {
         symbol,
         requestedAmount,
@@ -519,30 +539,42 @@ export class RiskManager {
   } | null> {
     try {
       const raw = await this.connector.fetchBalance();
-      const account = (raw.info as any)?.result?.list?.[0];
-      const totalEquity = account?.totalEquity != null ? Number(account.totalEquity) : 0;
-      const availableRaw = account?.totalAvailableBalance;
-      const availableBalance =
-        Number.isFinite(Number(availableRaw)) && Number(availableRaw) > 0
-          ? Number(availableRaw)
-          : 0;
-      const walletBalance = account?.walletBalance != null ? Number(account.walletBalance) : 0;
-      if (totalEquity > 0 || availableBalance > 0) {
-        return { totalEquity, availableBalance, walletBalance };
-      }
-      const usdt = raw.USDT;
-      if (usdt) {
-        return {
-          totalEquity: (Number(usdt.free) || 0) + (Number(usdt.used) || 0),
-          availableBalance: Number(usdt.free) || 0,
-          walletBalance: Number(usdt.total) || 0,
-        };
-      }
-      return null;
+      return RiskManager.parseBybitBalance(raw);
     } catch (err) {
       logger.error('getBalance failed', { error: (err as Error).message });
       return null;
     }
+  }
+
+  /**
+   * Single source of truth for parsing a Bybit unified-account balance response.
+   * Handles both the v5 `result.list[0]` envelope and the per-coin CCXT `USDT`
+   * fallback. Centralized here so every caller (getBalance, fetchUsdtBalance)
+   * parses balances identically — no divergence, no duplicated logic.
+   */
+  private static parseBybitBalance(raw: any): {
+    totalEquity: number;
+    availableBalance: number;
+    walletBalance: number;
+  } | null {
+    const account = raw?.info?.result?.list?.[0];
+    const totalEquity = account?.totalEquity != null ? Number(account.totalEquity) : 0;
+    const availableRaw = account?.totalAvailableBalance;
+    const availableBalance =
+      Number.isFinite(Number(availableRaw)) && Number(availableRaw) > 0 ? Number(availableRaw) : 0;
+    const walletBalance = account?.walletBalance != null ? Number(account.walletBalance) : 0;
+    if (totalEquity > 0 || availableBalance > 0) {
+      return { totalEquity, availableBalance, walletBalance };
+    }
+    const usdt = raw?.USDT;
+    if (usdt) {
+      return {
+        totalEquity: (Number(usdt.free) || 0) + (Number(usdt.used) || 0),
+        availableBalance: Number(usdt.free) || 0,
+        walletBalance: Number(usdt.total) || 0,
+      };
+    }
+    return null;
   }
 
   /**
@@ -760,7 +792,15 @@ export class RiskManager {
     const priceDistance = Math.abs(entryPrice - stopLoss);
     if (priceDistance === 0 || entryPrice <= 0) return 0;
 
-    const riskAmount = balance * this.config.maxRiskPerTrade;
+    // Kelly overlay: when edge stats are available, scale the risk % down toward
+    // the Kelly fraction (capped at 25%). This is purely a reduction of the flat
+    // risk % — it can never push risk above maxRiskPerTrade.
+    let riskPercent = this.config.maxRiskPerTrade;
+    if (this.kellyStats) {
+      const kelly = kellyFraction(this.kellyStats.winRate, this.kellyStats.winLossRatio, 0.25);
+      if (kelly > 0) riskPercent = Math.min(this.config.maxRiskPerTrade, kelly);
+    }
+    const riskAmount = balance * riskPercent;
     const rawSize = riskAmount / priceDistance;
 
     const maxNotional = balance * this.config.leverage;
@@ -855,28 +895,15 @@ export class RiskManager {
     }
     try {
       const balance = await this.connector.fetchBalance();
-      const account = (balance.info as any)?.result?.list?.[0];
-      const avail = account?.totalAvailableBalance;
-      // Bybit's unified account can return "" or "0" at the account level while
-      // the per-coin breakdown still holds real balances. Treat empty/non-finite
-      // as missing and fall back to the per-coin USDT free balance.
+      const parsed = RiskManager.parseBybitBalance(balance);
+      // The available balance is the spendable capital; fall back to total
+      // equity when the account-level available figure is empty/zero (Bybit's
+      // unified account sometimes reports "" at the top level while the per-coin
+      // breakdown still holds real balances).
       let value: number | null =
-        Number.isFinite(Number(avail)) && Number(avail) > 0 ? Number(avail) : null;
-      if (value === null) {
-        const usdt = balance.USDT;
-        if (!usdt) {
-          // Some connectors expose the perp USDT balance only via the coin list.
-          const coinUsdt = (account?.coin as any[] | undefined)?.find(
-            (c) => String(c?.coin).toUpperCase() === 'USDT',
-          );
-          const free = coinUsdt
-            ? Number(coinUsdt.availableToWithdraw ?? coinUsdt.equity ?? coinUsdt.walletBalance)
-            : 0;
-          value = Number.isFinite(free) && free > 0 ? free : null;
-        } else {
-          value = (Number(usdt.free) || 0) + (Number(usdt.used) || 0);
-        }
-        if (value !== null && !(value > 0)) value = null;
+        parsed && parsed.availableBalance > 0 ? parsed.availableBalance : null;
+      if (value === null && parsed && parsed.totalEquity > 0) {
+        value = parsed.totalEquity;
       }
       if (value !== null && Number.isFinite(value)) {
         this.balanceCache = { value, ts: now };

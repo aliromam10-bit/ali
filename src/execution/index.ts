@@ -4,6 +4,7 @@ import { type ApprovedTradeSignal } from '../risk/types';
 import { logger } from '../utils';
 import { ReasoningFeed } from '../reasoning/feed';
 import { sleep } from '../utils/helpers';
+import { safeToFixed } from '../utils';
 import { TradeGuard, type TradeSide } from '../trade/guard';
 import {
   type ExecutionConfig,
@@ -480,14 +481,19 @@ export class OrderExecutor {
    * chunk; only amounts above the Bybit per-order limit are split.
    */
   private splitOrder(total: number): number[] {
-    if (total <= 0) return [];
+    if (!Number.isFinite(total) || total <= 0) return [];
     const max = this.config.maxOrderSize;
     const sizes: number[] = [];
     let remaining = total;
-    while (remaining > 1e-8) {
+    // Keep splitting while a meaningful quantity remains. The `1e-12` floor
+    // (well below any exchange's min precision) prevents a sub-step remainder
+    // from being `toFixed`-rounded to 0.00000000 and pushed as an invalid order.
+    while (remaining > 1e-12) {
       const q = Math.min(remaining, max);
-      sizes.push(+q.toFixed(8));
-      remaining -= q;
+      const rounded = Number(safeToFixed(q, 8));
+      if (rounded <= 0) break;
+      sizes.push(rounded);
+      remaining = Number(safeToFixed(remaining - q, 8));
     }
     return sizes;
   }
@@ -590,8 +596,8 @@ export class OrderExecutor {
     return {
       signal,
       status: totalFilled === 0 ? 'failed' : status,
-      filledAmount: +totalFilled.toFixed(8),
-      avgFillPrice: +avgFillPrice.toFixed(8),
+      filledAmount: Number(safeToFixed(totalFilled, 8)),
+      avgFillPrice: Number(safeToFixed(avgFillPrice, 8)),
       chunks: chunkResults,
     };
   }

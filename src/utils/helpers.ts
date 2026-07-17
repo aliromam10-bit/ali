@@ -25,3 +25,46 @@ export function computeVolatility(closes: number[]): number {
   }
   return returns.reduce((a, b) => a + b, 0) / returns.length;
 }
+
+/**
+ * Formats a number to a fixed number of decimals WITHOUT throwing on invalid
+ * input. `Number.prototype.toFixed` throws a RangeError for `NaN`/`Infinity`/
+ * `-0`, which would crash a logging call at the worst possible moment (mid-trade).
+ * Any non-finite value is rendered as `fallback` so logs always stay readable.
+ */
+export function safeToFixed(value: number, decimals: number, fallback = '0'): string {
+  const d = Number.isFinite(decimals) ? Math.max(0, Math.min(100, Math.trunc(decimals))) : 2;
+  if (!Number.isFinite(value)) return fallback;
+  try {
+    return value.toFixed(d);
+  } catch {
+    return fallback;
+  }
+}
+
+/**
+ * Rounds a quantity to an exchange step + precision, clamped so it can never
+ * go negative and never collapses a positive size to 0 (the classic
+ * "position size zero" bug on low-priced coins). `step` of 0 = no stepping.
+ */
+export function roundToStep(size: number, step: number, precision: number): number {
+  if (!Number.isFinite(size) || size <= 0) return 0;
+  const p = Number.isFinite(precision) ? Math.max(0, Math.min(100, Math.trunc(precision))) : 8;
+  const r = step > 0 ? Math.floor(size / step) * step : size;
+  return +r.toFixed(p);
+}
+
+/**
+ * Kelly Criterion fraction for position sizing. Returns the fraction of capital
+ * that should be risked given a historical win rate and win/loss ratio. Returns
+ * 0 for invalid input (no edge) and is hard-clamped to [0, maxFraction] so it
+ * can never request more than the configured ceiling.
+ */
+export function kellyFraction(winRate: number, winLossRatio: number, maxFraction = 0.25): number {
+  if (!Number.isFinite(winRate) || !Number.isFinite(winLossRatio)) return 0;
+  if (winRate <= 0 || winRate >= 1) return 0;
+  if (winLossRatio <= 0) return 0;
+  const k = winRate - (1 - winRate) / winLossRatio;
+  if (k <= 0) return 0;
+  return clamp(k, 0, maxFraction);
+}

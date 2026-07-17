@@ -91,7 +91,14 @@ export function logRiskRejection(data: {
   logger.warn('risk_rejection', sanitize(data as any));
 }
 
-export { computePnl, computeVolatility, clamp } from './helpers';
+export {
+  computePnl,
+  computeVolatility,
+  clamp,
+  safeToFixed,
+  roundToStep,
+  kellyFraction,
+} from './helpers';
 export {
   toCanonicalSymbol,
   toBybitSymbol,

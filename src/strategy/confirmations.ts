@@ -2,6 +2,7 @@ import { ema, rsi, macd, adx, atr, sma } from './indicators';
 import { type IStrategy, type TradeSignal } from './types';
 import { type RawCandle, type SanitizedData } from '../data/types';
 import { logger } from '../utils';
+import { runExtendedSMC } from './smc';
 
 /**
  * Production-grade multi-confirmation (Smart Money Concepts + classic TA) engine.
@@ -23,7 +24,7 @@ export interface ConfResult {
   detail: string;
 }
 
-interface Series {
+export interface Series {
   open: number[];
   high: number[];
   low: number[];
@@ -31,7 +32,7 @@ interface Series {
   volume: number[];
 }
 
-interface Swing {
+export interface Swing {
   index: number;
   type: 'high' | 'low';
   price: number;
@@ -40,7 +41,7 @@ interface Swing {
 const MIN_CONFIRMATIONS = 7;
 const MIN_CONFIDENCE = 0.75;
 
-function toSeries(candles: RawCandle[]): Series {
+export function toSeries(candles: RawCandle[]): Series {
   return {
     open: candles.map((c) => c.open),
     high: candles.map((c) => c.high),
@@ -51,7 +52,7 @@ function toSeries(candles: RawCandle[]): Series {
 }
 
 /** Pivot/swing detection: a bar is a swing high/low if it is the extreme in +/- `window`. */
-function findSwings(highs: number[], lows: number[], window = 3, maxCount = 6): Swing[] {
+export function findSwings(highs: number[], lows: number[], window = 3, maxCount = 6): Swing[] {
   const swings: Swing[] = [];
   for (let i = window; i < highs.length - window; i++) {
     let isHigh = true;
@@ -313,10 +314,10 @@ function choch(swings: Swing[]): ConfResult {
   return none('CHoCH');
 }
 
-function ok(label: string, side: ConfSide, strength: number, detail: string): ConfResult {
+export function ok(label: string, side: ConfSide, strength: number, detail: string): ConfResult {
   return { label, side, strength, detail };
 }
-function none(label: string): ConfResult {
+export function none(label: string): ConfResult {
   return { label, side: 'none', strength: 0, detail: 'no signal' };
 }
 
@@ -344,6 +345,7 @@ export class ConfirmationStrategy implements IStrategy {
       liquiditySweep(s, swings),
       bos(s, swings),
       choch(swings),
+      ...runExtendedSMC(candles),
     ];
 
     let bullCount = 0;
