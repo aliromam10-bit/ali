@@ -355,10 +355,22 @@ export class RiskManager {
       };
     }
     const maxLoss = allocated * this.config.maxDailyLoss;
-    if (this.dailyPnl <= -maxLoss) {
+    const realizedDailyLoss = Number.isFinite(this.dailyPnl) ? this.dailyPnl : 0;
+    const triggered =
+      maxLoss > 0 && realizedDailyLoss < 0 && realizedDailyLoss <= -maxLoss;
+
+    logger.info('DAILY LOSS CHECK (manual)', {
+      allocatedCapital: allocated.toFixed(2),
+      realizedDailyLoss: realizedDailyLoss.toFixed(2),
+      dailyLimitUsdt: maxLoss.toFixed(2),
+      maxDailyLossPercent: `${(this.config.maxDailyLoss * 100).toFixed(0)}%`,
+      triggered,
+    });
+
+    if (triggered) {
       return {
         allowed: false,
-        reason: `daily loss limit of ${(this.config.maxDailyLoss * 100).toFixed(0)}% of allocated capital breached (${this.dailyPnl.toFixed(2)} USDT)`,
+        reason: `daily loss limit of ${(this.config.maxDailyLoss * 100).toFixed(0)}% of allocated capital breached (${realizedDailyLoss.toFixed(2)} USDT)`,
       };
     }
 
@@ -575,11 +587,28 @@ export class RiskManager {
 
   private checkDailyLoss(capital: number): RiskEvaluation {
     const maxLoss = capital * this.config.maxDailyLoss;
-    if (this.dailyPnl <= -maxLoss) {
+    const realizedDailyLoss = Number.isFinite(this.dailyPnl) ? this.dailyPnl : 0;
+    const lossPercent = maxLoss > 0 ? (realizedDailyLoss / maxLoss) * 100 : 0;
+    const triggered =
+      maxLoss > 0 && realizedDailyLoss < 0 && realizedDailyLoss <= -maxLoss;
+
+    logger.info('DAILY LOSS CHECK', {
+      allocatedCapital: capital.toFixed(2),
+      realizedDailyLoss: realizedDailyLoss.toFixed(2),
+      lossPercentOfLimit: `${lossPercent.toFixed(2)}%`,
+      dailyLimitUsdt: maxLoss.toFixed(2),
+      maxDailyLossPercent: `${(this.config.maxDailyLoss * 100).toFixed(0)}%`,
+      triggered,
+      reason: triggered
+        ? `cumulative realized daily loss ${realizedDailyLoss.toFixed(2)} USDT exceeds ${this.config.maxDailyLoss * 100}% limit (${maxLoss.toFixed(2)} USDT of allocated capital)`
+        : 'realized daily loss within limit',
+    });
+
+    if (triggered) {
       logRiskRejection({ reason: 'daily_loss_limit', signalType: '', symbol: '' });
       return {
         approved: false,
-        reason: `daily loss limit of ${(this.config.maxDailyLoss * 100).toFixed(0)}% of allocated capital breached (${this.dailyPnl.toFixed(2)} USDT)`,
+        reason: `daily loss limit of ${(this.config.maxDailyLoss * 100).toFixed(0)}% of allocated capital breached (${realizedDailyLoss.toFixed(2)} USDT)`,
       };
     }
     return { approved: true };
