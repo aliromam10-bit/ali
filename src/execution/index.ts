@@ -652,7 +652,11 @@ export class OrderExecutor {
   ): Promise<{ filledQty: number; avgPrice: number }> {
     for (let attempt = 0; attempt < this.config.fillConfirmRetries; attempt++) {
       try {
-        const o = await this.connector.fetchOrder(orderId, symbol);
+        // `acknowledged: true` silences Bybit's "last 500 orders" warning and
+        // lets us read a freshly-placed order's fill without erroring out.
+        const o = await this.connector.fetchOrder(orderId, symbol, {
+          acknowledged: true,
+        } as Record<string, unknown>);
         const filledQty = Number(o.filled ?? 0);
         // ccxt sometimes reports average=0 (not undefined) for a freshly filled
         // market order. Treat a positive filled quantity as the source of truth

@@ -484,8 +484,11 @@ export class RiskManager {
       const raw = await this.connector.fetchBalance();
       const account = (raw.info as any)?.result?.list?.[0];
       const totalEquity = account?.totalEquity != null ? Number(account.totalEquity) : 0;
+      const availableRaw = account?.totalAvailableBalance;
       const availableBalance =
-        account?.totalAvailableBalance != null ? Number(account.totalAvailableBalance) : 0;
+        Number.isFinite(Number(availableRaw)) && Number(availableRaw) > 0
+          ? Number(availableRaw)
+          : 0;
       const walletBalance = account?.walletBalance != null ? Number(account.walletBalance) : 0;
       if (totalEquity > 0 || availableBalance > 0) {
         return { totalEquity, availableBalance, walletBalance };
@@ -493,9 +496,9 @@ export class RiskManager {
       const usdt = raw.USDT;
       if (usdt) {
         return {
-          totalEquity: (usdt.free ?? 0) + (usdt.used ?? 0),
-          availableBalance: usdt.free ?? 0,
-          walletBalance: usdt.total ?? 0,
+          totalEquity: (Number(usdt.free) || 0) + (Number(usdt.used) || 0),
+          availableBalance: Number(usdt.free) || 0,
+          walletBalance: Number(usdt.total) || 0,
         };
       }
       return null;
@@ -751,11 +754,30 @@ export class RiskManager {
       const limits = market.limits?.amount ?? {};
       const minQty = Number(limits.min ?? 0) || 0;
       const minNotional = Number(market.limits?.cost?.min ?? market.info?.minOrderValue ?? 0) || 0;
-      const qtyStepRaw =
-        market.precision?.amount != null
-          ? Math.pow(10, -Number(market.precision.amount))
-          : Number(market.info?.lotSizeFilter?.qtyStep ?? 0) || 0;
-      const qtyPrecision = market.precision?.amount != null ? Number(market.precision.amount) : 8;
+      // ccxt/Bybit exposes `precision.amount` as the STEP VALUE (e.g. 0.001),
+      // not a decimal count. Use it directly; fall back to the raw lotSizeFilter
+      // qtyStep if needed. Derive qtyPrecision from the step when possible.
+      const rawPrecision = market.precision?.amount;
+      let qtyStepRaw = 0;
+      let qtyPrecision = 8;
+      if (rawPrecision != null) {
+        const p = Number(rawPrecision);
+        if (Number.isFinite(p)) {
+          if (p > 1) {
+            // Represented as a decimal COUNT (some mocks / exchanges).
+            qtyPrecision = Math.round(p);
+            qtyStepRaw = Math.pow(10, -qtyPrecision);
+          } else {
+            // Represented as the STEP VALUE (Bybit ccxt returns e.g. 0.001).
+            qtyStepRaw = p;
+            qtyPrecision = Math.max(0, Math.round(-Math.log10(p)));
+          }
+        }
+      }
+      if (qtyStepRaw <= 0) {
+        qtyStepRaw = Number(market.info?.lotSizeFilter?.qtyStep ?? 0) || 0;
+        if (qtyStepRaw > 0) qtyPrecision = Math.max(0, Math.round(-Math.log10(qtyStepRaw)));
+      }
 
       const filters = { minQty, minNotional, qtyStep: qtyStepRaw, qtyPrecision };
       this.symbolFilters.set(symbol, filters);
@@ -797,17 +819,27 @@ export class RiskManager {
     try {
       const balance = await this.connector.fetchBalance();
       const account = (balance.info as any)?.result?.list?.[0];
-      let value: number | null;
-      if (account?.totalAvailableBalance != null) {
-        value = Number(account.totalAvailableBalance);
-      } else {
+      const avail = account?.totalAvailableBalance;
+      // Bybit's unified account can return "" or "0" at the account level while
+      // the per-coin breakdown still holds real balances. Treat empty/non-finite
+      // as missing and fall back to the per-coin USDT free balance.
+      let value: number | null =
+        Number.isFinite(Number(avail)) && Number(avail) > 0 ? Number(avail) : null;
+      if (value === null) {
         const usdt = balance.USDT;
         if (!usdt) {
-          logger.warn('Risk: no USDT balance found');
-          value = null;
+          // Some connectors expose the perp USDT balance only via the coin list.
+          const coinUsdt = (account?.coin as any[] | undefined)?.find(
+            (c) => String(c?.coin).toUpperCase() === 'USDT',
+          );
+          const free = coinUsdt
+            ? Number(coinUsdt.availableToWithdraw ?? coinUsdt.equity ?? coinUsdt.walletBalance)
+            : 0;
+          value = Number.isFinite(free) && free > 0 ? free : null;
         } else {
-          value = (usdt.free ?? 0) + (usdt.used ?? 0);
+          value = (Number(usdt.free) || 0) + (Number(usdt.used) || 0);
         }
+        if (value !== null && !(value > 0)) value = null;
       }
       if (value !== null && Number.isFinite(value)) {
         this.balanceCache = { value, ts: now };

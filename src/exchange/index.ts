@@ -305,8 +305,8 @@ export class BybitConnector {
     return cancelled;
   }
 
-  async fetchOrder(id: string, symbol?: string): Promise<Order> {
-    return withRetry(() => this.exchange.fetchOrder(id, symbol));
+  async fetchOrder(id: string, symbol?: string, params?: Record<string, unknown>): Promise<Order> {
+    return withRetry(() => this.exchange.fetchOrder(id, symbol, params));
   }
 
   async fetchTrades(symbol: string, limit?: number): Promise<Trade[]> {
