@@ -55,6 +55,37 @@ export function roundToStep(size: number, step: number, precision: number): numb
 }
 
 /**
+ * Rounds a quantity UP to the exchange step and precision. Mirrors
+ * {@link roundToStep} but never rounds down, so an otherwise-too-small order is
+ * pushed to the smallest exchange-acceptable size instead of being dropped.
+ */
+export function roundUpToStep(size: number, step: number, precision: number): number {
+  if (!Number.isFinite(size) || size <= 0) return 0;
+  const p = Number.isFinite(precision) ? Math.max(0, Math.min(100, Math.trunc(precision))) : 8;
+  const r = step > 0 ? Math.ceil(size / step) * step : size;
+  return +r.toFixed(p);
+}
+
+/**
+ * Volume-Weighted Average Price from OHLCV candles. Returns `null` when there is
+ * no volume to weight against. Single source of truth shared by the analysis
+ * pipeline and the dashboard so the two never drift.
+ */
+export function computeVwap(
+  highs: number[],
+  lows: number[],
+  closes: number[],
+  volumes: number[],
+): number | null {
+  if (highs.length === 0) return null;
+  const totalVol = volumes.reduce((s, v) => s + v, 0);
+  if (totalVol <= 0) return null;
+  const vwap =
+    volumes.reduce((s, v, i) => s + ((highs[i] + lows[i] + closes[i]) / 3) * v, 0) / totalVol;
+  return Number.isFinite(vwap) ? vwap : null;
+}
+
+/**
  * Kelly Criterion fraction for position sizing. Returns the fraction of capital
  * that should be risked given a historical win rate and win/loss ratio. Returns
  * 0 for invalid input (no edge) and is hard-clamped to [0, maxFraction] so it

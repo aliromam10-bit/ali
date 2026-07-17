@@ -132,6 +132,9 @@ async function main() {
 
   // --- Advanced risk / analytics services (production-grade features) --------
   const newsFilter = new NewsFilter();
+  // Seed the built-in recurring macro calendar so the news filter is active
+  // out-of-the-box (a live provider sync would add the authoritative schedule).
+  newsFilter.seedRecurringEvents(60);
   const tradeJournal = new AiTradeJournal();
   const positionScaler = new PositionScaler(connector, riskManager);
   const performanceAnalytics = new PerformanceAnalyticsService(tradeJournal, riskManager);
@@ -823,11 +826,15 @@ async function main() {
         change24h: number;
         confidence: number;
       }> = [];
+      // Per-symbol advanced analysis reused by the trade loop below (liquidity /
+      // order-flow / FVG filters) so we compute it exactly once per cycle.
+      const analysesBySymbol = new Map<string, ReturnType<typeof runAdvancedAnalysis>>();
       for (const entry of enriched) {
         if (!entry.data) continue;
         const lastCandle = entry.data.candles[entry.data.candles.length - 1];
         if (!lastCandle) continue;
         const analysis = runAdvancedAnalysis(entry.data.candles);
+        analysesBySymbol.set(entry.symbol, analysis);
         symbolAnalyses.push({
           symbol: entry.symbol,
           price: lastCandle.close,
@@ -893,6 +900,26 @@ async function main() {
             `Confirmation engine gate: consensus ${voteResult.signal.type} but 13-confirmation engine had ${confVote?.signal?.type ?? 'no signal'} on ${symbol}`,
           );
           continue;
+        }
+
+        // Liquidity / stop-hunt guard. A recent *bullish* liquidity sweep
+        // (stop-hunt below support, then reclaim) is a bullish setup and must
+        // not be faded by a SELL; a *bearish* sweep must not be faded by a BUY.
+        // This reuses the live advanced analysis already computed for this
+        // symbol, so no extra candles are fetched.
+        const liq = analysesBySymbol.get(symbol)?.liquidity;
+        if (liq?.stopHunt) {
+          const opposing =
+            (voteResult.signal.type === 'BUY' && liq.bias < 0) ||
+            (voteResult.signal.type === 'SELL' && liq.bias > 0);
+          if (opposing) {
+            logger.info('Trade blocked by liquidity stop-hunt guard', {
+              symbol,
+              signal: voteResult.signal.type,
+              bias: liq.bias,
+            });
+            continue;
+          }
         }
 
         // Check for close-before-reverse: if we already have a position on this
@@ -1018,12 +1045,17 @@ async function main() {
         const highsForRisk = candlesForRisk.map((c) => c.high);
         const lowsForRisk = candlesForRisk.map((c) => c.low);
         const closesForRisk = candlesForRisk.map((c) => c.close);
+        // Precompute ATR so the dynamic stop-loss / take-profit logic can use a
+        // ready scalar instead of recomputing it from the raw arrays each call.
+        const atrSeries = computeAtr(highsForRisk, lowsForRisk, closesForRisk, 14);
+        const atrValue = atrSeries.length > 0 ? atrSeries[atrSeries.length - 1] : undefined;
         const riskResult = await riskManager.evaluate(voteResult.signal, entryPrice, {
           spreadPercent,
           allowReverse: !!isReverse,
           high: highsForRisk,
           low: lowsForRisk,
           close: closesForRisk,
+          atrValue,
         });
 
         const balance = await riskManager.getBalance();

@@ -1,6 +1,8 @@
 import { type RawCandle } from '../data/types';
 import { adx } from '../strategy/indicators';
 import { type AlphaRegime, type RegimeResult } from './types';
+import { computeVolatility } from '../utils/helpers';
+import { mean, stdDev } from './metrics';
 
 /**
  * Expanded regime detector covering five regimes so the ensemble can switch
@@ -105,18 +107,13 @@ export class RegimeDetector {
   private bbWidth(closes: number[], period = 20): number {
     if (closes.length < period) return 0;
     const slice = closes.slice(-period);
-    const mean = slice.reduce((a, b) => a + b, 0) / period;
-    const std = Math.sqrt(slice.reduce((s, v) => s + (v - mean) ** 2, 0) / period);
-    return mean > 0 ? (2 * std) / mean : 0;
+    const m = mean(slice);
+    const sd = stdDev(slice);
+    return m > 0 ? (2 * sd) / m : 0;
   }
 
   private volatility(closes: number[]): number {
-    if (closes.length < 2) return 0;
-    const returns: number[] = [];
-    for (let i = 1; i < closes.length; i++) {
-      returns.push(Math.abs(closes[i] - closes[i - 1]) / closes[i - 1]);
-    }
-    return returns.reduce((a, b) => a + b, 0) / returns.length;
+    return computeVolatility(closes);
   }
 
   private relativeVolume(volumes: number[]): number {

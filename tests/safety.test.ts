@@ -94,6 +94,10 @@ describe('RiskManager safety gates', () => {
   it('rejects when reward:risk ratio is below the minimum', async () => {
     const rm = new RiskManager(mockConnector(), {
       ...defaultRiskConfig,
+      // Pin the fixed SL/TP mode so the reward:risk gate is tested
+      // deterministically (ATR mode sizes TP off volatility, not the 2R fixed).
+      dynamicStopLoss: 'fixed',
+      dynamicTakeProfit: 'fixed',
       minRewardRiskRatio: 3,
       defaultStopLossPercent: 0.02,
     });
@@ -240,7 +244,12 @@ describe('Capital allocation', () => {
   });
 
   it('risks maxRiskPerTrade of the TOTAL balance per trade', async () => {
-    const rm = new RiskManager(mockConnector(10000), defaultRiskConfig);
+    const rm = new RiskManager(mockConnector(10000), {
+      ...defaultRiskConfig,
+      // Pin fixed SL/TP so the exact risk math is asserted deterministically.
+      dynamicStopLoss: 'fixed',
+      dynamicTakeProfit: 'fixed',
+    });
     const res = await rm.evaluate(signal({ confidence: 0.95 }), 50000);
     expect(res.approved).toBe(true);
     const sl = res.approvedSignal!.stopLoss;

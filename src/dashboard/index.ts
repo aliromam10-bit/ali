@@ -12,7 +12,7 @@ import { type OrderExecutor } from '../execution';
 import { TradeGuard } from '../trade/guard';
 import { type TradeSignal, type StrategyAuditRecord } from '../strategy/types';
 import { type ManipulationReport, type RawCandle } from '../data/types';
-import { logger } from '../utils';
+import { logger, computeVwap } from '../utils';
 import { ReasoningFeed } from '../reasoning/feed';
 import { type FeedMessage } from '../reasoning/types';
 import { BybitRealtime } from '../data/realtime';
@@ -608,10 +608,7 @@ export class DashboardServer {
     else if (sellProb > 0.55) trend = 'bearish';
 
     const lastAtr = atrVals.length > 0 ? atrVals[atrVals.length - 1] : null;
-    const totalVol = volumes.reduce((s, v) => s + v, 0) || 1;
-    const vwap =
-      volumes.reduce((s, v, i) => s + ((highs[i] + lows[i] + closes[i]) / 3) * v, 0) / totalVol ||
-      null;
+    const vwap = computeVwap(highs, lows, closes, volumes);
 
     const support = Math.min(...lows.slice(-20));
     const resistance = Math.max(...highs.slice(-20));

@@ -5,8 +5,9 @@ import { ichimoku } from './ichimoku';
 import { volumeProfile } from './volume-profile';
 import { computeMarketProfile } from './market-profile';
 import { computeOrderFlow } from './order-flow';
-import { detectFairValueGaps } from './smc-analytics';
-import { clamp } from '../utils';
+import { detectFairValueGaps, scoreOrderBlocks } from './smc-analytics';
+import { detectLiquidity } from './liquidity';
+import { clamp, computeVwap } from '../utils';
 
 export interface AdvancedAnalysis {
   ema20: number | null;
@@ -59,6 +60,21 @@ export interface AdvancedAnalysis {
     topBullGap: number | null;
     topBearGap: number | null;
   };
+  /** Liquidity map: resting levels, recent sweeps / stop-hunts, and bias. */
+  liquidity: {
+    supports: number[];
+    resistances: number[];
+    /** True when a recent adverse stop-hunt sweep was detected in this window. */
+    stopHunt: boolean;
+    /** 1 = bullish liquidity bias, -1 = bearish, 0 = none. */
+    bias: number;
+  };
+  /** Top order blocks ranked by confluence score (highest first). */
+  orderBlocks: Array<{
+    direction: 'bull' | 'bear';
+    level: number;
+    score: number;
+  }>;
   support: number | null;
   resistance: number | null;
   volatility: number;
@@ -124,11 +140,10 @@ export function runAdvancedAnalysis(candles: RawCandle[]): AdvancedAnalysis {
   const mp = enough(20) ? computeMarketProfile(candles, 24, 0.7) : null;
   const flow = enough(20) ? computeOrderFlow(candles, 60) : null;
   const fvgs = detectFairValueGaps(candles, { lookback: 60 });
+  const liq = enough(20) ? detectLiquidity(candles, { lookback: 60 }) : null;
+  const obs = enough(10) ? scoreOrderBlocks(candles, { lookback: 60 }) : [];
 
-  const totalVol = volumes.reduce((s, v) => s + v, 0) || 1;
-  const vwapVal =
-    volumes.reduce((s, v, i) => s + ((highs[i] + lows[i] + closes[i]) / 3) * v, 0) / totalVol ||
-    null;
+  const vwapVal = computeVwap(highs, lows, closes, volumes);
 
   const support = enough(20) ? Math.min(...lows.slice(-20)) : null;
   const resistance = enough(20) ? Math.max(...highs.slice(-20)) : null;
@@ -279,6 +294,21 @@ export function runAdvancedAnalysis(candles: RawCandle[]): AdvancedAnalysis {
           .filter((f) => f.direction === 'bear' && !f.mitigated)
           .sort((a, b) => b.index - a.index)[0]?.gapHigh ?? null,
     },
+    liquidity: liq
+      ? {
+          supports: liq.restingLiquidity.filter((l) => l.type === 'support').map((l) => l.price),
+          resistances: liq.restingLiquidity
+            .filter((l) => l.type === 'resistance')
+            .map((l) => l.price),
+          stopHunt: liq.lastStopHunt?.stopHunt ?? false,
+          bias: liq.bias,
+        }
+      : { supports: [], resistances: [], stopHunt: false, bias: 0 },
+    orderBlocks: obs.slice(0, 3).map((b) => ({
+      direction: b.direction,
+      level: b.level,
+      score: b.score,
+    })),
     support,
     resistance,
     volatility,

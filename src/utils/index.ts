@@ -97,6 +97,8 @@ export {
   clamp,
   safeToFixed,
   roundToStep,
+  roundUpToStep,
+  computeVwap,
   kellyFraction,
   pearson,
 } from './helpers';

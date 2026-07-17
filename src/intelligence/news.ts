@@ -147,4 +147,90 @@ export class NewsFilter {
       })
       .sort((a, b) => new Date(a.time).getTime() - new Date(b.time).getTime());
   }
+
+  /**
+   * Seeds a built-in recurring macro calendar so the filter is active
+   * out-of-the-box even before an external provider sync populates
+   * `news-calendar.json`. Covers the major scheduled US events that move crypto
+   * (FOMC, CPI, Nonfarm Payrolls) for the next `daysAhead` days. A live news
+   * feed should call {@link addEvents} with the authoritative schedule; this is
+   * a safe, conservative fallback that only ever DENIES new entries.
+   */
+  seedRecurringEvents(daysAhead = 60, now: number = Date.now()): void {
+    const generated: NewsEvent[] = [];
+    const end = now + daysAhead * 24 * 60 * 60 * 1000;
+
+    // FOMC — published 2025/2026 schedule (year-month-day, 14:00 ET = 18:00 UTC).
+    const fomcDates = [
+      '2025-01-28',
+      '2025-03-18',
+      '2025-04-29',
+      '2025-06-17',
+      '2025-07-29',
+      '2025-09-16',
+      '2025-10-28',
+      '2025-12-09',
+      '2026-01-27',
+      '2026-03-17',
+      '2026-04-28',
+      '2026-06-16',
+      '2026-07-28',
+      '2026-09-15',
+      '2026-10-27',
+      '2026-12-08',
+    ];
+    for (const d of fomcDates) {
+      const t = new Date(`${d}T18:00:00Z`).getTime();
+      if (t >= now && t <= end) {
+        generated.push({
+          time: new Date(t).toISOString(),
+          title: 'FOMC Rate Decision',
+          impact: 'high',
+          symbols: [],
+          source: 'builtin-recurring',
+        });
+      }
+    }
+
+    // Monthly CPI (≈12th of the month, 08:30 ET = 12:30 UTC) and Nonfarm
+    // Payrolls (first Friday, 08:30 ET = 12:30 UTC) for the window.
+    const cursor = new Date(now);
+    cursor.setUTCHours(0, 0, 0, 0);
+    for (let step = 0; step < daysAhead + 31; step++) {
+      const y = cursor.getUTCFullYear();
+      const m = cursor.getUTCMonth();
+      const day = cursor.getUTCDate();
+      const dow = cursor.getUTCDay();
+
+      // CPI: the 12th at 12:30 UTC.
+      if (day === 12) {
+        const t = new Date(Date.UTC(y, m, 12, 12, 30, 0)).getTime();
+        if (t >= now && t <= end) {
+          generated.push({
+            time: new Date(t).toISOString(),
+            title: 'US CPI Inflation Report',
+            impact: 'high',
+            symbols: [],
+            source: 'builtin-recurring',
+          });
+        }
+      }
+      // NFP: first Friday (dow === 5) at 12:30 UTC.
+      if (day <= 7 && dow === 5) {
+        const t = new Date(Date.UTC(y, m, day, 12, 30, 0)).getTime();
+        if (t >= now && t <= end) {
+          generated.push({
+            time: new Date(t).toISOString(),
+            title: 'US Nonfarm Payrolls',
+            impact: 'high',
+            symbols: [],
+            source: 'builtin-recurring',
+          });
+        }
+      }
+      cursor.setUTCDate(day + 1);
+    }
+
+    this.addEvents(generated);
+  }
 }

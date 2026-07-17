@@ -1,7 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
   computeOrderFlow,
-  volumeImbalance,
   splitVolume,
 } from '../src/analysis/order-flow';
 import { computeMarketProfile } from '../src/analysis/market-profile';
@@ -37,14 +36,6 @@ describe('order-flow', () => {
     ];
     const flow = computeOrderFlow(candles);
     expect(flow).toBeTruthy();
-  });
-
-  it('volumeImbalance returns a normalized score', () => {
-    const candles = [candle(100, 101, 99, 100, 10), candle(100, 102, 100, 101, 30)];
-    const vi = volumeImbalance(candles);
-    expect(vi).not.toBeNull();
-    expect(vi!.score).toBeGreaterThanOrEqual(-1);
-    expect(vi!.score).toBeLessThanOrEqual(1);
   });
 
   it('splitVolume returns a valid buy/sell split', () => {

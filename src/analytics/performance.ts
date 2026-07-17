@@ -10,6 +10,7 @@ import {
   expectancy,
   stability,
 } from '../alphapulse/metrics';
+import { monteCarloRiskScore, monteCarlo, type MonteCarloResult } from '../backtest/monte-carlo';
 
 /**
  * Performance Analytics aggregator. Turns raw closed trades + the AI journal +
@@ -39,6 +40,10 @@ export interface PerformanceAnalytics {
   perStrategy: Record<string, { trades: number; wins: number; winRate: number; avgPnl: number }>;
   bestConditions: { key: string; value: string; winRate: number; edge: number }[];
   worstConditions: { key: string; value: string; winRate: number; edge: number }[];
+  /** Monte Carlo risk score (0..1) from a block-bootstrap of the PnL series. */
+  monteCarloRiskScore: number;
+  /** Full Monte Carlo simulation result (percentiles, drawdowns, etc.). */
+  monteCarlo: MonteCarloResult | null;
   currentDrawdown: number;
   dailyPnl: number;
 }
@@ -100,6 +105,20 @@ export class PerformanceAnalyticsService {
     const worst = this.journal.worstConditions(5);
     const status = this.riskManager.getStatus();
 
+    // Monte Carlo risk assessment over the realized PnL series. Skipped when
+    // there are too few trades to sample meaningfully.
+    const startEquity = 10000;
+    const mc =
+      pnls.length >= 5
+        ? monteCarlo(pnls, {
+            iterations: 300,
+            blockSize: 3,
+            initialCapital: startEquity,
+            seed: 0xc0ffee,
+          })
+        : null;
+    const mcRisk = mc ? monteCarloRiskScore(pnls, startEquity) : 0;
+
     return {
       totalTrades: list.length,
       wins,
@@ -131,6 +150,8 @@ export class PerformanceAnalyticsService {
         winRate: w.winRate,
         edge: w.edge,
       })),
+      monteCarloRiskScore: mcRisk,
+      monteCarlo: mc,
       currentDrawdown: status.currentDrawdown ?? 0,
       dailyPnl: status.dailyPnl ?? 0,
     };

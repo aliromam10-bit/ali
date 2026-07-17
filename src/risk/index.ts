@@ -1,5 +1,13 @@
 import { type BybitConnector } from '../exchange';
-import { logger, logTrade, logRiskRejection, safeToFixed, kellyFraction } from '../utils';
+import {
+  logger,
+  logTrade,
+  logRiskRejection,
+  safeToFixed,
+  kellyFraction,
+  roundToStep,
+  roundUpToStep,
+} from '../utils';
 import { ReasoningFeed } from '../reasoning/feed';
 import { type TradeSignal } from '../strategy/types';
 import {
@@ -207,14 +215,14 @@ export class RiskManager {
     // rounding itself zero out a trade that the exchange would accept. If the
     // step-rounded value collapses to 0 yet a positive quantity is valid,
     // fall back to the minimum valid quantity (rounded UP to the step).
-    const steppedDown = this.roundToStep(rawSize, qtyStep, qtyPrecision);
+    const steppedDown = roundToStep(rawSize, qtyStep, qtyPrecision);
     let roundedSize = steppedDown;
     let positionSize = 0;
     if (rawSize > 0) {
       if (steppedDown > 0) {
         positionSize = Math.max(steppedDown, minValidQty);
       } else if (minValidQty > 0) {
-        roundedSize = this.roundUpToStep(minValidQty, qtyStep, qtyPrecision);
+        roundedSize = roundUpToStep(minValidQty, qtyStep, qtyPrecision);
         positionSize = roundedSize;
       } else {
         // No exchange minimum known and step-rounding zeroed it: keep the
@@ -980,24 +988,6 @@ export class RiskManager {
   }
 
   /** Rounds a quantity DOWN to the exchange step and precision; never returns < 0. */
-  private roundToStep(size: number, qtyStep: number, qtyPrecision: number): number {
-    if (!Number.isFinite(size) || size <= 0) return 0;
-    if (qtyStep > 0) {
-      const stepped = Math.floor(size / qtyStep) * qtyStep;
-      return +stepped.toFixed(qtyPrecision);
-    }
-    return +size.toFixed(qtyPrecision);
-  }
-
-  /** Rounds a quantity UP to the exchange step and precision; never returns < 0. */
-  private roundUpToStep(size: number, qtyStep: number, qtyPrecision: number): number {
-    if (!Number.isFinite(size) || size <= 0) return 0;
-    if (qtyStep > 0) {
-      const stepped = Math.ceil(size / qtyStep) * qtyStep;
-      return +stepped.toFixed(qtyPrecision);
-    }
-    return +size.toFixed(qtyPrecision);
-  }
 
   private async fetchUsdtBalance(): Promise<number | null> {
     const now = Date.now();

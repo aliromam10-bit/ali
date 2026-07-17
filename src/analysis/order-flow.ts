@@ -141,27 +141,3 @@ export function computeOrderFlow(candles: RawCandle[], lookback?: number): Order
     diverging,
   };
 }
-
-/**
- * Volume Imbalance: compares the volume traded at the bid vs ask over a window
- * using the per-bar split. Returns a normalized score in [-1, 1] (positive =
- * aggressive buying) plus per-bar detail. Reuses {@link computeOrderFlow}.
- */
-export function volumeImbalance(
-  candles: RawCandle[],
-  lookback?: number,
-): {
-  score: number;
-  buyVolume: number;
-  sellVolume: number;
-  ratio: number;
-} | null {
-  const flow = computeOrderFlow(candles, lookback);
-  if (!flow) return null;
-  const buyVolume = flow.bars.reduce((s, b) => s + b.buyVolume, 0);
-  const sellVolume = flow.bars.reduce((s, b) => s + b.sellVolume, 0);
-  const total = buyVolume + sellVolume;
-  const score = total > 0 ? (buyVolume - sellVolume) / total : 0;
-  const ratio = sellVolume > 0 ? buyVolume / sellVolume : buyVolume > 0 ? Infinity : 1;
-  return { score, buyVolume, sellVolume, ratio };
-}
