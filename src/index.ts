@@ -255,6 +255,7 @@ async function main() {
 
   dashboard.setStrategyEngine(engine);
   dashboard.setAlphaPulse(alphaPulse);
+  dashboard.setLearningEngine(learningEngine);
 
   // Restore recent trade history
   {
@@ -264,6 +265,11 @@ async function main() {
       logger.info('Restored trade history from disk', { count: history.length });
     }
   }
+
+  // Restore persisted AI learning state (confidence / weights) so
+  // self-improvement survives a restart. This must run after the trade-history
+  // replay above so the persisted values take precedence.
+  engine.restoreLearningState();
 
   interface MarketContext {
     confidence: number;
@@ -275,6 +281,7 @@ async function main() {
   }
   const positionContexts = new Map<string, MarketContext>();
   const positionEntryTimes = new Map<string, number>();
+  const positionContributingStrategies = new Map<string, string[]>();
 
   function buildMarketContext(data: SanitizedData, confidence: number): MarketContext {
     const candles = data.candles ?? [];
@@ -337,9 +344,17 @@ async function main() {
   /** Normalizes a symbol from various WS formats to the canonical form (e.g. BTC/USDT:USDT). */
   function normalizeSymbol(raw: string): string {
     if (!raw) return '';
-    let s = raw.replace('/USDT:USDT', ':USDT').replace('USDT', '/USDT:USDT');
-    if (!s.includes('/')) s = `${s}/USDT:USDT`;
-    return s;
+    // Already in canonical form: BTC/USDT:USDT
+    if (/^[A-Z]+\/USDT:USDT$/.test(raw)) return raw;
+    // Bybit WS sends bare symbols like BTCUSDT — convert to canonical form
+    const bare = raw.replace(/[:/]/g, '');
+    if (bare.endsWith('USDT')) {
+      const base = bare.slice(0, -4);
+      return `${base}/USDT:USDT`;
+    }
+    // Fallback: return as-is with canonical suffix
+    if (!raw.includes('/')) return `${raw}/USDT:USDT`;
+    return raw;
   }
 
   /** Finds a local position matching a WS event symbol (handles format differences). */
@@ -356,6 +371,7 @@ async function main() {
     tradeGuard.closePosition(symbol);
     portfolio.recordPnl(rawPnl);
     positionMonitor.forget(symbol);
+    positionContributingStrategies.delete(symbol);
     dashboard.setOpenPositions(riskManager.getOpenPositions());
     dashboard.setDailyPnl(riskManager.getDailyPnl());
     telegram.positionClosed(symbol, '', rawPnl, exitReason);
@@ -401,8 +417,17 @@ async function main() {
     const match = matchPosition(evt.symbol);
     if (!match) return;
 
-    const currentPrice = dashboard.getRealtime().getLatestTicker(evt.symbol)?.lastPrice ?? 0;
-    const rawPnl = computePnl(match.side, match.entryPrice, currentPrice, match.positionSize);
+    const ticker = dashboard.getRealtime().getLatestTicker(evt.symbol);
+    const currentPrice = ticker?.lastPrice ?? 0;
+    if (currentPrice <= 0) {
+      // Cannot compute PnL without a valid price — clean up state anyway but
+      // log the issue so the operator can investigate.
+      logger.warn('position_closed: no valid ticker price, using entry price as fallback', {
+        symbol: evt.symbol,
+      });
+    }
+    const exitPrice = currentPrice > 0 ? currentPrice : match.entryPrice;
+    const rawPnl = computePnl(match.side, match.entryPrice, exitPrice, match.positionSize);
     const sym = match.symbol;
 
     cleanupLocalPosition(sym, rawPnl, 'manual_close');
@@ -412,7 +437,7 @@ async function main() {
       match.side,
       match.entryPrice,
       match.positionSize,
-      currentPrice,
+      exitPrice,
       rawPnl,
       'manual_close',
     );
@@ -422,8 +447,10 @@ async function main() {
     const match = matchPosition(evt.symbol);
     if (!match) return;
 
-    const currentPrice = dashboard.getRealtime().getLatestTicker(evt.symbol)?.lastPrice ?? 0;
-    const rawPnl = computePnl(match.side, match.entryPrice, currentPrice, match.positionSize);
+    const ticker = dashboard.getRealtime().getLatestTicker(evt.symbol);
+    const currentPrice = ticker?.lastPrice ?? 0;
+    const exitPrice = currentPrice > 0 ? currentPrice : match.entryPrice;
+    const rawPnl = computePnl(match.side, match.entryPrice, exitPrice, match.positionSize);
     const sym = match.symbol;
 
     cleanupLocalPosition(sym, rawPnl, 'liquidation');
@@ -433,7 +460,7 @@ async function main() {
       match.side,
       match.entryPrice,
       match.positionSize,
-      currentPrice,
+      exitPrice,
       rawPnl,
       'liquidation',
     );
@@ -468,6 +495,8 @@ async function main() {
     positionContexts.delete(symbol);
     const resolvedEntryTime = entryTime ?? positionEntryTimes.get(symbol) ?? 0;
     positionEntryTimes.delete(symbol);
+    const contributingStrategies = positionContributingStrategies.get(symbol) ?? [];
+    positionContributingStrategies.delete(symbol);
 
     const isProfitable = pnl > 0;
     const winLossReason =
@@ -490,7 +519,7 @@ async function main() {
       entryTime: resolvedEntryTime,
       exitTime: Date.now(),
       exitReason,
-      contributingStrategies: [],
+      contributingStrategies,
       confidence: ctx.confidence,
       indicators: ctx.indicators,
       marketRegime: ctx.marketRegime,
@@ -504,6 +533,7 @@ async function main() {
     const leadStrategy = tradeResult.contributingStrategies[0] || 'unknown';
     learningEngine.recordTradeResult({
       strategy: leadStrategy,
+      contributingStrategies: tradeResult.contributingStrategies,
       pnl: tradeResult.pnl,
       side: tradeResult.side,
       exitReason: tradeResult.exitReason,
@@ -635,6 +665,7 @@ async function main() {
             riskManager.closePosition(local.symbol, 0, 'sync_cleanup');
             tradeGuard.closePosition(local.symbol);
             positionMonitor.forget(local.symbol);
+            positionContributingStrategies.delete(local.symbol);
             dashboard.setOpenPositions(riskManager.getOpenPositions());
             dashboard.setDailyPnl(riskManager.getDailyPnl());
             ReasoningFeed.getInstance().push(
@@ -844,6 +875,7 @@ async function main() {
           riskManager.closePosition(symbol, 0, 'reverse_close');
           tradeGuard.closePosition(symbol);
           positionMonitor.forget(symbol);
+          positionContributingStrategies.delete(symbol);
           dashboard.setOpenPositions(riskManager.getOpenPositions());
           dashboard.setDailyPnl(riskManager.getDailyPnl());
 
@@ -960,6 +992,12 @@ async function main() {
             buildMarketContext(sanitizedData, voteResult.signal.confidence),
           );
           positionEntryTimes.set(tradeRecord.symbol, tradeRecord.timestamp);
+          positionContributingStrategies.set(
+            tradeRecord.symbol,
+            voteResult.auditRecord.individualVotes
+              .filter((v) => v.signal?.type === voteResult.signal!.type)
+              .map((v) => v.strategy),
+          );
 
           logger.info('>>> LIVE TRACE: PLACING SL/TP', {
             coin: symbol,

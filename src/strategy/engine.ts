@@ -12,6 +12,14 @@ import { type TradingConfig } from '../config/trading';
 import { logger, logSignal } from '../utils';
 import { Brain, type RegimeResult } from './brain';
 import { ReasoningFeed } from '../reasoning/feed';
+import fs from 'fs';
+import path from 'path';
+import { getDataDir } from '../persistence/paths';
+
+interface PersistedStrategyState {
+  confidence: number;
+  weight: number;
+}
 
 export class StrategyEngine {
   private readonly symbol: string;
@@ -99,8 +107,60 @@ export class StrategyEngine {
     }
   }
 
+  /**
+   * Restores persisted AI confidence / weight for each strategy so that
+   * self-improvement survives a bot restart. Only overrides fields that were
+   * actually learned; counts are rebuilt separately from trade history.
+   */
+  restoreLearningState(): void {
+    try {
+      const file = this.learningStateFile();
+      if (!fs.existsSync(file)) return;
+      const saved = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<
+        string,
+        PersistedStrategyState
+      >;
+      for (const [name, state] of Object.entries(saved)) {
+        const perf = this.strategyPerformances.get(name);
+        if (!perf) continue;
+        if (typeof state.confidence === 'number') {
+          perf.confidence = +Math.min(1.5, Math.max(0.3, state.confidence)).toFixed(3);
+        }
+        if (typeof state.weight === 'number') {
+          perf.weight = +Math.min(2, Math.max(0.1, state.weight)).toFixed(2);
+          this.weightMap.set(name, perf.weight);
+        }
+      }
+      logger.info('Restored AI learning state from disk', {
+        strategies: Object.keys(saved).length,
+      });
+    } catch (err) {
+      logger.warn('Failed to restore learning state', { error: (err as Error).message });
+    }
+  }
+
+  /** Persists the current AI confidence / weight for every strategy. */
+  saveLearningState(): void {
+    try {
+      const file = this.learningStateFile();
+      const dir = path.dirname(file);
+      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+      const out: Record<string, PersistedStrategyState> = {};
+      for (const [name, perf] of this.strategyPerformances) {
+        out[name] = { confidence: perf.confidence, weight: perf.weight };
+      }
+      fs.writeFileSync(file, JSON.stringify(out, null, 2));
+    } catch (err) {
+      logger.warn('Failed to save learning state', { error: (err as Error).message });
+    }
+  }
+
+  private learningStateFile(): string {
+    return path.join(getDataDir(), 'strategy-learning.json');
+  }
+
   async evaluate(symbol: string, data: SanitizedData): Promise<VoteResult> {
-    const regime = this.brain.detectRegime(data.candles);
+    const regime = this.brain.detectRegimeForSymbol(symbol, data.candles);
     this.lastRegime = regime;
     const feed = ReasoningFeed.getInstance();
 
@@ -355,6 +415,9 @@ export class StrategyEngine {
       result.symbol,
     );
     ReasoningFeed.getInstance().push('BRAIN', `🧠 ${analysis}`, result.symbol);
+
+    // Persist AI confidence / weight so self-improvement survives restart.
+    this.saveLearningState();
   }
 
   /**

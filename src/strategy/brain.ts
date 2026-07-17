@@ -17,11 +17,18 @@ export interface RegimeResult {
 }
 
 export class Brain {
-  private regimeCache: { result: RegimeResult; timestamp: number } | null = null;
+  private regimeCache: Map<string, { result: RegimeResult; timestamp: number }> = new Map();
 
   detectRegime(candles: Candle[]): RegimeResult {
-    if (this.regimeCache && Date.now() - this.regimeCache.timestamp < 30_000) {
-      return this.regimeCache.result;
+    return this.detectRegimeForSymbol('default', candles);
+  }
+
+  /** Per-symbol regime detection. The cache is keyed by symbol so concurrent
+   *  multi-symbol scans never return another symbol's cached regime. */
+  detectRegimeForSymbol(symbol: string, candles: Candle[]): RegimeResult {
+    const cached = this.regimeCache.get(symbol);
+    if (cached && Date.now() - cached.timestamp < 30_000) {
+      return cached.result;
     }
     if (candles.length < 30) {
       return { regime: 'ranging', adx: 0, bbWidth: 0, volatility: 0 };
@@ -48,7 +55,7 @@ export class Brain {
     }
 
     const result: RegimeResult = { regime, adx, bbWidth, volatility };
-    this.regimeCache = { result, timestamp: Date.now() };
+    this.regimeCache.set(symbol, { result, timestamp: Date.now() });
     return result;
   }
 

@@ -117,6 +117,7 @@ export class DashboardServer {
   private marketDataModule: MarketDataModule | null = null;
   private strategyEngine: StrategyEngine | null = null;
   private alphaPulse: AlphaPulse | null = null;
+  private learningEngine: import('../learning/engine').LearningEngine | null = null;
   private intervalHandle: ReturnType<typeof setInterval> | null = null;
   private balanceRefreshHandle: ReturnType<typeof setInterval> | null = null;
   private lastConnectedAt: string | null = null;
@@ -310,6 +311,9 @@ export class DashboardServer {
   }
   setAlphaPulse(alphaPulse: AlphaPulse): void {
     this.alphaPulse = alphaPulse;
+  }
+  setLearningEngine(learningEngine: import('../learning/engine').LearningEngine): void {
+    this.learningEngine = learningEngine;
   }
   pushSignal(signal: TradeSignal): void {
     this.recentSignals.unshift(signal);
@@ -908,8 +912,12 @@ export class DashboardServer {
             .slice(0, 10),
         },
         learning: {
-          recentChanges: [],
-          totalTrades: this.tradeResults.length,
+          totalTrades: this.learningEngine
+            ? this.learningEngine.getState().totalTradesTracked
+            : this.tradeResults.length,
+          recentChanges: this.learningEngine ? this.learningEngine.getState().recentChanges : [],
+          active: this.learningEngine != null,
+          memoryPersisted: this.learningEngine != null,
         },
         timestamp: Date.now(),
       },
@@ -1132,7 +1140,10 @@ export class DashboardServer {
         );
 
         entryPrice =
-          this.ticker?.lastPrice || this.realtime.getLatestTicker('BTCUSDT')?.lastPrice || 0;
+          this.ticker?.lastPrice ||
+          this.realtime.getLatestTicker('BTCUSDT')?.lastPrice ||
+          entryPrice ||
+          0;
 
         const tradeRecord: TradeRecord = {
           symbol,

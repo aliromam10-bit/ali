@@ -67,6 +67,7 @@ export class PositionMonitor {
   /** Resets per-position state (used after a restart so BE logic re-arms). */
   forget(symbol: string): void {
     this.breakeven.delete(symbol);
+    this.trailBaseRisk.delete(symbol);
     this.orderSeen.delete(symbol);
   }
 
@@ -145,12 +146,16 @@ export class PositionMonitor {
   }
 
   private async updateStop(pos: TradeRecord, newSl: number): Promise<void> {
-    const result = await this.connector.setTradingStop(
-      pos.symbol,
-      newSl,
-      pos.takeProfit!,
-      pos.side,
-    );
+    // Never send a zero/negative TP to the exchange — a missing take-profit must
+    // not be silently turned into a market-close trigger. Skip the update if the
+    // protective orders were never properly established.
+    if (!pos.takeProfit || pos.takeProfit <= 0) {
+      logger.warn('PositionMonitor: skipping SL update — TP not established for position', {
+        symbol: pos.symbol,
+      });
+      return;
+    }
+    const result = await this.connector.setTradingStop(pos.symbol, newSl, pos.takeProfit, pos.side);
     if (!result.ok) {
       logger.warn('PositionMonitor: failed to update SL', {
         symbol: pos.symbol,

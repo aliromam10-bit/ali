@@ -115,12 +115,17 @@ export class MarketDataModule {
         this.recentTrades = this.recentTrades.slice(-WASH_TRADE_WINDOW * 2);
     }
     if (candles.length > 0) {
-      // Merge new candles with existing ones to accumulate history over time
+      // Merge new candles with existing ones to accumulate history over time,
+      // but cap the in-memory history so a 24/7 process does not grow it
+      // without bound. The most recent MAX_CANDLES_HISTORY are kept.
       const merged = new Map<number, RawCandle>();
       for (const c of [...this.candles, ...candles]) {
         merged.set(c.timestamp, c);
       }
-      this.candles = [...merged.values()].sort((a, b) => a.timestamp - b.timestamp);
+      const sorted = [...merged.values()].sort((a, b) => a.timestamp - b.timestamp);
+      const MAX_CANDLES_HISTORY = 1000;
+      this.candles =
+        sorted.length > MAX_CANDLES_HISTORY ? sorted.slice(-MAX_CANDLES_HISTORY) : sorted;
     }
   }
 

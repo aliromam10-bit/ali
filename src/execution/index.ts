@@ -654,8 +654,13 @@ export class OrderExecutor {
       try {
         const o = await this.connector.fetchOrder(orderId, symbol);
         const filledQty = Number(o.filled ?? 0);
-        const avgPrice = Number(o.average ?? o.price ?? 0);
-        if (filledQty > 0) return { filledQty, avgPrice };
+        // ccxt sometimes reports average=0 (not undefined) for a freshly filled
+        // market order. Treat a positive filled quantity as the source of truth
+        // and only fall back to the average price when it is actually > 0.
+        if (filledQty > 0) {
+          const avgPrice = Number(o.average ?? 0) > 0 ? Number(o.average) : Number(o.price ?? 0);
+          return { filledQty, avgPrice };
+        }
       } catch (err) {
         logger.warn('confirmFill retry', {
           attempt: attempt + 1,

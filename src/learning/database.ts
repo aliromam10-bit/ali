@@ -113,6 +113,10 @@ export class PerformanceDatabase {
     return this.changes.slice(-lookback);
   }
 
+  getRecordCount(): number {
+    return this.records.length;
+  }
+
   getRegimePerformance(regime: string, strategy: string): MarketRegimePerformance | null {
     return this.regimeRecords.find((r) => r.regime === regime && r.strategy === strategy) ?? null;
   }

@@ -318,7 +318,7 @@ export class BybitConnector {
       this.exchange.fetchOHLCV(symbol, timeframe, undefined, limit),
     );
     return raw
-      .filter((c) => c.every((v) => v != null))
+      .filter((c) => c.every((v) => v != null && Number.isFinite(Number(v))))
       .map((c) => c.map((v) => Number(v)) as unknown as number[]);
   }
 

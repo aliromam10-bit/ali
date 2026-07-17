@@ -717,6 +717,7 @@ export class BybitRealtime {
   }
 
   private prevPositionSizes = new Map<string, number>();
+  private static readonly MAX_POSITION_TRACKING = 500;
 
   private handlePosition(data: any): void {
     const items = Array.isArray(data) ? data : [data];
@@ -738,7 +739,13 @@ export class BybitRealtime {
       const sym = item.symbol || '';
       const prevSize = this.prevPositionSizes.get(sym) ?? 0;
       const currSize = parseFloat(item.size) || 0;
-      this.prevPositionSizes.set(sym, currSize);
+      if (currSize > 0) {
+        this.prevPositionSizes.set(sym, currSize);
+      } else if (this.prevPositionSizes.has(sym)) {
+        this.prevPositionSizes.delete(sym);
+      } else if (this.prevPositionSizes.size > BybitRealtime.MAX_POSITION_TRACKING) {
+        this.prevPositionSizes.clear();
+      }
 
       if (prevSize > 0 && currSize === 0) {
         logger.info('Position fully closed via WebSocket', { symbol: sym });

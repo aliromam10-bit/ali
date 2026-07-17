@@ -17,12 +17,14 @@ export class LearningEngine {
   private evaluationTimer: ReturnType<typeof setInterval> | null = null;
   private lastEvaluation = 0;
   private evalIntervalMs: number;
+  private totalTradesTracked = 0;
 
   constructor(engine: StrategyEngine, evalIntervalMs = 30 * 60 * 1000) {
     this.db = new PerformanceDatabase();
     this.engine = engine;
     this.feed = ReasoningFeed.getInstance();
     this.evalIntervalMs = evalIntervalMs;
+    this.totalTradesTracked = this.db.getRecordCount();
   }
 
   start(): void {
@@ -38,50 +40,64 @@ export class LearningEngine {
 
   recordTradeResult(result: {
     strategy: string;
+    contributingStrategies?: string[];
     pnl: number;
     side: string;
     exitReason: string;
     marketRegime: string;
     confidence: number;
   }): void {
-    const perf = this.engine.getStrategyPerformances().find((p) => p.strategy === result.strategy);
-    if (!perf) return;
+    // Build the full set of strategies whose outcome should be recorded in
+    // memory. Without this, multi-strategy trades only ever update the lead
+    // strategy and the rest of the contributing strategies never learn.
+    const strategies = new Set<string>(result.contributingStrategies ?? []);
+    if (result.strategy && result.strategy !== 'unknown') strategies.add(result.strategy);
+    if (strategies.size === 0) strategies.add('unknown');
 
-    const record: PerformanceRecord = {
-      timestamp: Date.now(),
-      strategy: result.strategy,
-      trades: perf.trades,
-      wins: perf.wins,
-      losses: perf.losses,
-      totalPnl: perf.totalPnl,
-      winRate: perf.winRate,
-      avgPnl: perf.avgPnl,
-      sharpe:
-        perf.trades > 1 && perf.avgPnl !== 0
-          ? (perf.avgPnl / Math.abs(perf.avgPnl)) * Math.sqrt(perf.trades) * (perf.winRate * 2 - 1)
-          : 0,
-      maxDrawdown: 0,
-      profitFactor:
-        perf.grossProfit > 0 && perf.grossLoss > 0
-          ? +(perf.grossProfit / perf.grossLoss).toFixed(4)
-          : perf.grossProfit > 0
-            ? Infinity
-            : perf.grossLoss > 0
-              ? 0
-              : 1,
-      expectancy: perf.avgPnl,
-      confidence: perf.confidence,
-      weight: perf.weight,
-    };
-    this.db.recordPerformance(record);
+    for (const strategy of strategies) {
+      const perf = this.engine.getStrategyPerformances().find((p) => p.strategy === strategy);
+      if (!perf) continue;
 
-    this.db.recordRegimePerformance({
-      regime: result.marketRegime,
-      strategy: result.strategy,
-      trades: perf.trades,
-      winRate: perf.winRate,
-      avgPnl: perf.avgPnl,
-    });
+      const record: PerformanceRecord = {
+        timestamp: Date.now(),
+        strategy,
+        trades: perf.trades,
+        wins: perf.wins,
+        losses: perf.losses,
+        totalPnl: perf.totalPnl,
+        winRate: perf.winRate,
+        avgPnl: perf.avgPnl,
+        sharpe:
+          perf.trades > 1 && perf.avgPnl !== 0
+            ? (perf.avgPnl / Math.abs(perf.avgPnl)) *
+              Math.sqrt(perf.trades) *
+              (perf.winRate * 2 - 1)
+            : 0,
+        maxDrawdown: 0,
+        profitFactor:
+          perf.grossProfit > 0 && perf.grossLoss > 0
+            ? +(perf.grossProfit / perf.grossLoss).toFixed(4)
+            : perf.grossProfit > 0
+              ? Infinity
+              : perf.grossLoss > 0
+                ? 0
+                : 1,
+        expectancy: perf.avgPnl,
+        confidence: perf.confidence,
+        weight: perf.weight,
+      };
+      this.db.recordPerformance(record);
+
+      this.db.recordRegimePerformance({
+        regime: result.marketRegime,
+        strategy,
+        trades: perf.trades,
+        winRate: perf.winRate,
+        avgPnl: perf.avgPnl,
+      });
+
+      this.totalTradesTracked++;
+    }
   }
 
   getDatabase(): PerformanceDatabase {
@@ -90,7 +106,7 @@ export class LearningEngine {
 
   getState(): LearningState {
     return {
-      totalTradesTracked: 0,
+      totalTradesTracked: this.totalTradesTracked,
       strategyCount: this.engine.getStrategyNames().length,
       recentChanges: this.db.getChanges(20),
       lastEvaluation: this.lastEvaluation,
