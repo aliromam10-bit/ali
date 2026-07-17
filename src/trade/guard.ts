@@ -180,8 +180,11 @@ export class TradeGuard {
    *  - the symbol is still inside its cooldown window,
    *  - a position is already open, or
    *  - an order is pending.
+   *
+   * When `allowClose` is true, the position-open check is skipped so that
+   * reduce-only / close orders can be placed against an existing position.
    */
-  canPlaceOrder(symbol: string): OrderGuardCheck {
+  canPlaceOrder(symbol: string, options?: { allowClose?: boolean }): OrderGuardCheck {
     if (this.isInCooldown(symbol)) {
       const remainingMs = this.getRemainingCooldownMs(symbol);
       logger.warn('ORDER REJECTED — cooldown active', {
@@ -195,9 +198,11 @@ export class TradeGuard {
       };
     }
 
-    if (this.isPositionOpen(symbol)) {
-      logger.warn('ORDER REJECTED — position already open', { symbol });
-      return { allowed: false, reason: 'position already open' };
+    if (!options?.allowClose) {
+      if (this.isPositionOpen(symbol)) {
+        logger.warn('ORDER REJECTED — position already open', { symbol });
+        return { allowed: false, reason: 'position already open' };
+      }
     }
 
     if (this.isPendingOrder(symbol)) {
@@ -206,6 +211,11 @@ export class TradeGuard {
     }
 
     return { allowed: true };
+  }
+
+  /** Bypasses the position-open check so a reduce-only close order can be placed. */
+  canClosePosition(symbol: string): OrderGuardCheck {
+    return this.canPlaceOrder(symbol, { allowClose: true });
   }
 
   // ---------------------------------------------------------------------------

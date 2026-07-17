@@ -97,7 +97,7 @@ export class RiskManager {
   async evaluate(
     signal: TradeSignal,
     entryPrice: number,
-    ctx?: MarketContext,
+    ctx?: MarketContext & { allowReverse?: boolean },
   ): Promise<RiskEvaluation & { approvedSignal?: ApprovedTradeSignal }> {
     if (this.killSwitchEngaged) {
       return { approved: false, reason: 'emergency kill switch engaged' };
@@ -129,7 +129,7 @@ export class RiskManager {
       this.checkConfidence(signal),
       this.checkMaxOpenPositions(),
       this.checkDailyLoss(allocated),
-      this.checkExistingPosition(signal.symbol),
+      ...(ctx?.allowReverse ? [] : [this.checkExistingPosition(signal.symbol)]),
       this.checkMaxTradesPerDay(),
       this.checkMaxLosingTradesPerDay(),
     ];
@@ -191,6 +191,7 @@ export class RiskManager {
       stopLoss,
       takeProfit,
       riskAmount,
+      allowClose: ctx?.allowReverse ?? false,
     };
 
     logger.info('Signal approved by risk manager', {
@@ -316,6 +317,7 @@ export class RiskManager {
     side: 'BUY' | 'SELL',
     requestedAmount: number,
     entryPrice: number,
+    options?: { allowReverse?: boolean },
   ): Promise<ManualOrderValidation> {
     if (!requestedAmount || requestedAmount <= 0) {
       return { allowed: false, reason: 'invalid amount' };
@@ -346,7 +348,7 @@ export class RiskManager {
         reason: `max open positions (${this.config.maxOpenPositions}) reached`,
       };
     }
-    if (this.hasOpenPosition(symbol)) {
+    if (!options?.allowReverse && this.hasOpenPosition(symbol)) {
       return {
         allowed: false,
         reason: `a position already exists for ${symbol} (one position per symbol)`,
@@ -388,6 +390,11 @@ export class RiskManager {
 
   hasOpenPosition(symbol: string): boolean {
     return this.openPositions.some((p) => p.symbol === symbol);
+  }
+
+  /** Returns the open position for a symbol, or undefined if none exists. */
+  getPosition(symbol: string): TradeRecord | undefined {
+    return this.openPositions.find((p) => p.symbol === symbol);
   }
 
   getDailyPnl(): number {

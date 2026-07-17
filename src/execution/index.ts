@@ -34,6 +34,7 @@ export class OrderExecutor {
     symbol: string,
     side: 'BUY' | 'SELL',
     amount: number,
+    options?: { allowClose?: boolean },
   ): Promise<{ success: boolean; orderId?: string; error?: string }> {
     if (!amount || amount <= 0) {
       return { success: false, error: 'invalid amount' };
@@ -57,7 +58,7 @@ export class OrderExecutor {
     }
 
     try {
-      const gate = this.guard.canPlaceOrder(symbol);
+      const gate = this.guard.canPlaceOrder(symbol, options);
       if (!gate.allowed) {
         logger.warn('ORDER REJECTED', {
           timestamp: now(),
@@ -134,6 +135,112 @@ export class OrderExecutor {
           reason: msg,
         });
         this.feed.push('EXECUTION', `❌ Manual ${side} ${symbol} failed — ${msg}`, symbol);
+        return { success: false, error: msg };
+      }
+    } finally {
+      this.guard.releaseLock();
+    }
+  }
+
+  /**
+   * Closes an existing position by placing a reduce-only market order in the
+   * opposite direction. Bypasses the position-open guard check so the close
+   * can actually be sent. Waits for fill confirmation.
+   */
+  async closePosition(
+    symbol: string,
+    currentSide: 'BUY' | 'SELL',
+    positionSize: number,
+  ): Promise<{ success: boolean; orderId?: string; error?: string }> {
+    const closeSide = currentSide === 'BUY' ? 'SELL' : 'BUY';
+    const signalId = `close:${symbol}:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
+    const now = () => new Date().toISOString();
+
+    logger.info('CLOSE POSITION', {
+      timestamp: now(),
+      signalId,
+      symbol,
+      currentSide,
+      closeSide,
+      positionSize,
+    });
+
+    if (!this.guard.acquireLock()) {
+      const reason = 'another order is currently being placed (mutex held)';
+      logger.warn('CLOSE REJECTED', {
+        timestamp: now(),
+        symbol,
+        reason,
+      });
+      return { success: false, error: reason };
+    }
+
+    try {
+      const gate = this.guard.canClosePosition(symbol);
+      if (!gate.allowed) {
+        logger.warn('CLOSE REJECTED', {
+          timestamp: now(),
+          symbol,
+          reason: gate.reason,
+        });
+        return { success: false, error: gate.reason };
+      }
+
+      logger.info('CLOSE ORDER REQUEST', {
+        timestamp: now(),
+        symbol,
+        side: closeSide,
+        amount: positionSize,
+        signalId,
+        reduceOnly: true,
+      });
+
+      try {
+        const order = await this.connector.placeOrder(
+          symbol,
+          'market',
+          closeSide.toLowerCase(),
+          positionSize,
+          undefined,
+          { reduceOnly: true },
+        );
+        const orderId = order.id ?? '';
+        logger.info('CLOSE ORDER RESPONSE', {
+          timestamp: now(),
+          symbol,
+          orderId,
+          filled: order.filled,
+          status: order.status,
+        });
+
+        let filledQty = Number(order.filled ?? 0);
+        if (filledQty <= 0) {
+          const confirmed = await this.confirmFill(symbol, orderId);
+          filledQty = confirmed.filledQty;
+        }
+
+        if (filledQty > 0) {
+          logger.info('POSITION CLOSED ON BYBIT', {
+            symbol,
+            orderId,
+            filledQty,
+          });
+          this.feed.push(
+            'EXECUTION',
+            `🔒 Position closed on ${symbol}: ${closeSide} ${filledQty} (reduce-only)`,
+            symbol,
+          );
+          this.guard.markOrderId(orderId);
+          return { success: true, orderId };
+        } else {
+          logger.warn('CLOSE ORDER NOT FILLED', { symbol, orderId });
+          this.guard.clearPending(symbol);
+          return { success: false, error: 'close order not filled' };
+        }
+      } catch (err) {
+        const msg = (err as Error).message;
+        this.guard.clearPending(symbol);
+        logger.error('CLOSE ORDER FAILED', { symbol, error: msg });
         return { success: false, error: msg };
       }
     } finally {
@@ -222,7 +329,10 @@ export class OrderExecutor {
     }
 
     try {
-      const positionCheck = this.guard.canPlaceOrder(sym);
+      const positionCheck = this.guard.canPlaceOrder(
+        sym,
+        signal.allowClose ? { allowClose: true } : undefined,
+      );
       logger.info('POSITION CHECK', {
         timestamp: now(),
         signalId,

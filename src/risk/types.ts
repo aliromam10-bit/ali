@@ -65,6 +65,8 @@ export interface ApprovedTradeSignal extends TradeSignal {
   stopLoss: number;
   takeProfit: number;
   riskAmount: number;
+  /** When true, the executor skips the position-open guard check. Used for reverse trades. */
+  allowClose?: boolean;
 }
 
 export interface TradeRecord {

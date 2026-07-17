@@ -99,7 +99,7 @@ export class StrategyEngine {
     }
   }
 
-  async evaluate(data: SanitizedData): Promise<VoteResult> {
+  async evaluate(symbol: string, data: SanitizedData): Promise<VoteResult> {
     const regime = this.brain.detectRegime(data.candles);
     this.lastRegime = regime;
     const feed = ReasoningFeed.getInstance();
@@ -113,14 +113,14 @@ export class StrategyEngine {
     feed.push(
       'BRAIN',
       `🧠 Market regime: ${regimeEmoji[regime.regime] || '📊'} ${regime.regime.replace('_', ' ').toUpperCase()} (ADX: ${regime.adx.toFixed(1)}, BB width: ${(regime.bbWidth * 100).toFixed(1)}%, volatility: ${(regime.volatility * 100).toFixed(2)}%)`,
-      this.symbol,
+      symbol,
     );
 
     const settled = await Promise.allSettled(
       this.strategies
         .filter((s) => this.enabled.has(s.name))
         .map((s) =>
-          Promise.resolve(s.evaluate(this.symbol, data)).then((signal) => ({
+          Promise.resolve(s.evaluate(symbol, data)).then((signal) => ({
             strategy: s.name,
             signal,
           })),
@@ -176,13 +176,9 @@ export class StrategyEngine {
         votes.push({ strategy, weight, signal, score: 0 });
         if (signal) {
           const reason = signal.reason || `confidence ${(signal.confidence * 100).toFixed(0)}%`;
-          feed.push('STRATEGY', `📊 ${fmtName(strategy)}: HOLD — ${reason}`, this.symbol);
+          feed.push('STRATEGY', `📊 ${fmtName(strategy)}: HOLD — ${reason}`, symbol);
         } else {
-          feed.push(
-            'STRATEGY',
-            `📊 ${fmtName(strategy)}: no signal (insufficient data)`,
-            this.symbol,
-          );
+          feed.push('STRATEGY', `📊 ${fmtName(strategy)}: no signal (insufficient data)`, symbol);
         }
         continue;
       }
@@ -197,11 +193,7 @@ export class StrategyEngine {
 
       const arrow = signal.type === 'BUY' ? '🟢' : '🔴';
       const reason = signal.reason || `confidence ${(directionalConfidence * 100).toFixed(0)}%`;
-      feed.push(
-        'STRATEGY',
-        `${arrow} ${fmtName(strategy)}: ${signal.type} — ${reason}`,
-        this.symbol,
-      );
+      feed.push('STRATEGY', `${arrow} ${fmtName(strategy)}: ${signal.type} — ${reason}`, symbol);
     }
 
     const threshold = this.config.consensusThreshold;
@@ -215,18 +207,18 @@ export class StrategyEngine {
     let finalSignal: TradeSignal | null = null;
 
     if (normalizedBuy >= threshold) {
-      finalSignal = this.buildSignal('BUY', normalizedBuy, votes);
+      finalSignal = this.buildSignal(symbol, 'BUY', normalizedBuy, votes);
       feed.push(
         'STRATEGY',
         `🎯 Consensus: BUY ${(normalizedBuy * 100).toFixed(0)}% (threshold ${(threshold * 100).toFixed(0)}%) — signal passed to risk manager`,
-        this.symbol,
+        symbol,
       );
     } else if (normalizedSell >= threshold) {
-      finalSignal = this.buildSignal('SELL', normalizedSell, votes);
+      finalSignal = this.buildSignal(symbol, 'SELL', normalizedSell, votes);
       feed.push(
         'STRATEGY',
         `🎯 Consensus: SELL ${(normalizedSell * 100).toFixed(0)}% (threshold ${(threshold * 100).toFixed(0)}%) — signal passed to risk manager`,
-        this.symbol,
+        symbol,
       );
     } else {
       const dominant = normalizedBuy >= normalizedSell ? 'BUY' : 'SELL';
@@ -234,12 +226,12 @@ export class StrategyEngine {
       feed.push(
         'STRATEGY',
         `⏸ Consensus not reached — ${dominant} ${pct}% below threshold ${(threshold * 100).toFixed(0)}%, holding`,
-        this.symbol,
+        symbol,
       );
     }
 
     const auditRecord: StrategyAuditRecord = {
-      symbol: this.symbol,
+      symbol,
       timestamp: Date.now(),
       individualVotes: votes,
       buyScore: +normalizedBuy.toFixed(4),
@@ -254,14 +246,14 @@ export class StrategyEngine {
     if (finalSignal) {
       logSignal({
         type: finalSignal.type,
-        symbol: this.symbol,
+        symbol,
         confidence: finalSignal.confidence,
         strategies: finalSignal.metadata.contributing as string[],
       });
     }
 
     logger.info('Strategy consensus', {
-      symbol: this.symbol,
+      symbol,
       buyScore: normalizedBuy,
       sellScore: normalizedSell,
       threshold,
@@ -282,6 +274,7 @@ export class StrategyEngine {
   }
 
   private buildSignal(
+    symbol: string,
     type: 'BUY' | 'SELL',
     normalizedScore: number,
     votes: WeightedVote[],
@@ -290,11 +283,11 @@ export class StrategyEngine {
 
     return {
       type,
-      symbol: this.symbol,
+      symbol,
       timestamp: Date.now(),
       strategy: 'engine_vote',
       confidence: normalizedScore,
-      id: `${this.symbol}:${type}:${Date.now()}:${Math.random().toString(36).slice(2, 10)}`,
+      id: `${symbol}:${type}:${Date.now()}:${Math.random().toString(36).slice(2, 10)}`,
       metadata: {
         agreement: contributing.length,
         totalStrategies: this.strategies.length,

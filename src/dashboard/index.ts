@@ -1000,20 +1000,66 @@ export class DashboardServer {
       return;
     }
 
+    let isReverse = false;
     const gate = this.guard.canPlaceOrder(symbol);
     if (!gate.allowed) {
-      logger.warn('One-click trade rejected by guard', {
-        symbol,
-        side: tradeSide,
-        reason: gate.reason,
-      });
-      ReasoningFeed.getInstance().push(
-        'EXECUTION',
-        `⚠️ One-click ${tradeSide} ${symbol} blocked — ${gate.reason}`,
-        symbol,
-      );
-      res.status(429).json({ success: false, message: gate.reason ?? 'trade blocked' });
-      return;
+      if (gate.reason === 'position already open') {
+        const existingPos = this.riskManager.getPosition(symbol);
+        if (existingPos && existingPos.side !== tradeSide) {
+          logger.info('One-click reverse: closing existing position first', {
+            symbol,
+            existingSide: existingPos.side,
+            newSide: tradeSide,
+            size: existingPos.positionSize,
+          });
+          const closeResult = await this.executor.closePosition(
+            symbol,
+            existingPos.side,
+            existingPos.positionSize,
+          );
+          if (!closeResult.success) {
+            ReasoningFeed.getInstance().push(
+              'EXECUTION',
+              `❌ One-click ${tradeSide} ${symbol} failed — close: ${closeResult.error}`,
+              symbol,
+            );
+            res.status(429).json({ success: false, message: `close failed: ${closeResult.error}` });
+            return;
+          }
+          this.riskManager.closePosition(symbol, 0, 'reverse_close');
+          this.guard.closePosition(symbol);
+          isReverse = true;
+          logger.info('One-click reverse: existing position closed, proceeding', {
+            symbol,
+            side: tradeSide,
+          });
+        } else if (existingPos && existingPos.side === tradeSide) {
+          logger.warn('One-click trade rejected — same direction position open', {
+            symbol,
+            side: tradeSide,
+          });
+          ReasoningFeed.getInstance().push(
+            'EXECUTION',
+            `⚠️ One-click ${tradeSide} ${symbol} blocked — position already open`,
+            symbol,
+          );
+          res.status(429).json({ success: false, message: 'position already open' });
+          return;
+        }
+      } else {
+        logger.warn('One-click trade rejected by guard', {
+          symbol,
+          side: tradeSide,
+          reason: gate.reason,
+        });
+        ReasoningFeed.getInstance().push(
+          'EXECUTION',
+          `⚠️ One-click ${tradeSide} ${symbol} blocked — ${gate.reason}`,
+          symbol,
+        );
+        res.status(429).json({ success: false, message: gate.reason ?? 'trade blocked' });
+        return;
+      }
     }
 
     // Determine entry price (used for margin / capital-allocation checks).
@@ -1070,7 +1116,9 @@ export class DashboardServer {
     this.executionPanel.executionTime = Date.now();
 
     try {
-      const result = await this.executor.manualMarketOrder(symbol, tradeSide, finalAmount);
+      const result = await this.executor.manualMarketOrder(symbol, tradeSide, finalAmount, {
+        allowClose: isReverse,
+      });
       if (result.success) {
         this.executionPanel.executionResult = 'filled';
         this.executionPanel.slippage = 0;
