@@ -103,7 +103,9 @@ export class MarketIntelligence {
           return { index: idx, label };
         }
       }
-    } catch {}
+    } catch (err) {
+      logger.warn('fetchFearGreedIndex failed', { error: (err as Error).message });
+    }
     return { index: 50, label: 'Neutral' };
   }
 
@@ -136,7 +138,9 @@ export class MarketIntelligence {
           });
         }
       }
-    } catch {} // network errors are non-fatal
+    } catch (err) {
+      logger.warn('fetchSentiments failed', { error: (err as Error).message });
+    }
 
     return sentiments;
   }
@@ -168,7 +172,9 @@ export class MarketIntelligence {
           score: c.item?.score || 0,
         }));
       }
-    } catch {}
+    } catch (err) {
+      logger.warn('fetchCoinGeckoData trending failed', { error: (err as Error).message });
+    }
 
     try {
       const controller = new AbortController();
@@ -199,7 +205,9 @@ export class MarketIntelligence {
             score: c.price_change_percentage_24h || 0,
           }));
       }
-    } catch {}
+    } catch (err) {
+      logger.warn('fetchCoinGeckoData markets failed', { error: (err as Error).message });
+    }
 
     return result;
   }

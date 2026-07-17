@@ -134,7 +134,8 @@ export class StrategyEngine {
       .map((r) => r.value);
     for (const r of settled) {
       if (r.status === 'rejected') {
-        const message = r.reason instanceof Error ? r.reason.message : String(r.reason);
+        const reason = r.reason;
+        const message = reason instanceof Error ? reason.message : String(reason ?? 'unknown');
         logger.error('Strategy evaluation failed', { error: message });
       }
     }

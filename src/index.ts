@@ -274,6 +274,7 @@ async function main() {
     volume: number;
   }
   const positionContexts = new Map<string, MarketContext>();
+  const positionEntryTimes = new Map<string, number>();
 
   function buildMarketContext(data: SanitizedData, confidence: number): MarketContext {
     const candles = data.candles ?? [];
@@ -384,7 +385,8 @@ async function main() {
     if (!match) return;
 
     const currentPrice = dashboard.getRealtime().getLatestTicker(evt.symbol)?.lastPrice ?? 0;
-    riskManager.closePosition(match.symbol, 0);
+    const rawPnl = computePnl(match.side, match.entryPrice, currentPrice, match.positionSize);
+    riskManager.closePosition(match.symbol, rawPnl);
     tradeGuard.closePosition(match.symbol);
     positionMonitor.forget(match.symbol);
     dashboard.setOpenPositions(riskManager.getOpenPositions());
@@ -396,11 +398,11 @@ async function main() {
       match.entryPrice,
       match.positionSize,
       currentPrice,
-      0,
+      rawPnl,
       'manual_close',
     );
 
-    telegram.positionClosed(match.symbol, match.side, 0, 'manual_close');
+    telegram.positionClosed(match.symbol, match.side, rawPnl, 'manual_close');
   });
 
   function recordClosedTrade(
@@ -411,6 +413,7 @@ async function main() {
     exitPrice: number,
     pnl: number,
     exitReason: string,
+    entryTime?: number,
   ): void {
     const pnlPercent = entryPrice > 0 ? pnl / (entryPrice * positionSize) : 0;
     const ctx = positionContexts.get(symbol) ?? {
@@ -422,6 +425,8 @@ async function main() {
       volume: 1,
     };
     positionContexts.delete(symbol);
+    const resolvedEntryTime = entryTime ?? positionEntryTimes.get(symbol) ?? 0;
+    positionEntryTimes.delete(symbol);
 
     const isProfitable = pnl > 0;
     const winLossReason =
@@ -441,7 +446,7 @@ async function main() {
       positionSize,
       pnl,
       pnlPercent,
-      entryTime: 0,
+      entryTime: resolvedEntryTime,
       exitTime: Date.now(),
       exitReason,
       contributingStrategies: [],
@@ -599,9 +604,9 @@ async function main() {
         dashboard.pushManipulationReport(sanitizedData.manipulationReport);
       }
 
-      if (sanitizedData.manipulationReport && !sanitizedData.manipulationReport.pass) {
+      if (!sanitizedData.manipulationReport?.pass) {
         logger.warn('Manipulation risk too high on primary, skipping strategy evaluation', {
-          riskScore: sanitizedData.manipulationReport.combinedRiskScore,
+          riskScore: sanitizedData.manipulationReport?.combinedRiskScore,
         });
       } else {
         const voteResult = await engine.evaluate(sanitizedData);
@@ -634,17 +639,78 @@ async function main() {
               if (mid > 0) spreadPercent = ((ask - bid) / mid) * 100;
             }
 
+            // ===== LIVE TRACE: SIGNAL GENERATED =====
+            const buyVotes = voteResult.auditRecord.individualVotes.filter(
+              (v) => v.signal?.type === 'BUY',
+            ).length;
+            const sellVotes = voteResult.auditRecord.individualVotes.filter(
+              (v) => v.signal?.type === 'SELL',
+            ).length;
+            const holdVotes = voteResult.auditRecord.individualVotes.filter(
+              (v) => !v.signal || v.signal.type === 'HOLD',
+            ).length;
+            logger.info('>>> LIVE TRACE: SIGNAL GENERATED', {
+              coin: primarySymbol,
+              signal: voteResult.signal.type,
+              buyScore: voteResult.auditRecord.buyScore?.toFixed(4),
+              sellScore: voteResult.auditRecord.sellScore?.toFixed(4),
+              confidence: (voteResult.signal.confidence * 100).toFixed(1) + '%',
+              buyVotes,
+              sellVotes,
+              holdVotes,
+              entryPrice: entryPrice.toFixed(2),
+              spreadPercent: spreadPercent?.toFixed(4),
+              candlesCount: sanitizedData.candles.length,
+            });
+
             const portfolioCheck = await portfolio.canOpenNewPosition(primarySymbol);
             if (!portfolioCheck.allowed) {
-              logger.info('Portfolio restricts new position', { reason: portfolioCheck.reason });
+              logger.info('>>> LIVE TRACE: BLOCKED BY PORTFOLIO', {
+                reason: portfolioCheck.reason,
+              });
             } else {
               const riskResult = await riskManager.evaluate(voteResult.signal, entryPrice, {
                 spreadPercent,
               });
 
+              // ===== LIVE TRACE: RISK EVALUATION =====
+              const balance = await riskManager.getBalance();
+              logger.info('>>> LIVE TRACE: RISK EVALUATION', {
+                coin: primarySymbol,
+                signal: voteResult.signal.type,
+                approved: riskResult.approved,
+                reason: riskResult.reason,
+                positionSize: riskResult.approvedSignal?.positionSize?.toFixed(6),
+                stopLoss: riskResult.approvedSignal?.stopLoss?.toFixed(2),
+                takeProfit: riskResult.approvedSignal?.takeProfit?.toFixed(2),
+                riskAmount: riskResult.approvedSignal?.riskAmount?.toFixed(4),
+                capitalAvailable: balance?.availableBalance?.toFixed(2),
+                capitalTotal: balance?.totalEquity?.toFixed(2),
+                riskManagerStatus: riskManager.getStatus(),
+              });
+
               if (riskResult.approved && riskResult.approvedSignal) {
+                logger.info('>>> LIVE TRACE: SENDING ORDER TO BYBIT', {
+                  coin: primarySymbol,
+                  side: riskResult.approvedSignal.type,
+                  size: riskResult.approvedSignal.positionSize?.toFixed(6),
+                  entryPrice: entryPrice.toFixed(2),
+                });
+
                 lastTradeTimestamp = Date.now();
                 const fillReport = await executor.execute(riskResult.approvedSignal);
+
+                // ===== LIVE TRACE: BYBIT RESPONSE =====
+                logger.info('>>> LIVE TRACE: BYBIT RESPONSE', {
+                  coin: primarySymbol,
+                  status: fillReport.status,
+                  filledAmount: fillReport.filledAmount?.toFixed(6),
+                  avgFillPrice: fillReport.avgFillPrice?.toFixed(2),
+                  orderId: fillReport.chunks?.[0]?.orderId,
+                  error: fillReport.error,
+                  chunksAttempted: fillReport.chunks?.length,
+                  chunksFilled: fillReport.chunks?.filter((c) => c.filled).length,
+                });
 
                 if (fillReport.status === 'filled' || fillReport.status === 'partial') {
                   const tradeRecord: TradeRecord = {
@@ -661,11 +727,28 @@ async function main() {
                     tradeRecord.symbol,
                     buildMarketContext(sanitizedData, voteResult.signal.confidence),
                   );
+                  positionEntryTimes.set(tradeRecord.symbol, tradeRecord.timestamp);
 
-                  await executor.placeProtectiveOrders(
+                  logger.info('>>> LIVE TRACE: PLACING SL/TP', {
+                    coin: primarySymbol,
+                    stopLoss: riskResult.approvedSignal.stopLoss?.toFixed(2),
+                    takeProfit: riskResult.approvedSignal.takeProfit?.toFixed(2),
+                  });
+
+                  const protectiveResult = await executor.placeProtectiveOrders(
                     riskResult.approvedSignal,
                     fillReport.filledAmount,
                   );
+
+                  logger.info('>>> LIVE TRACE: POSITION OPENED', {
+                    coin: primarySymbol,
+                    side: riskResult.approvedSignal.type,
+                    size: fillReport.filledAmount?.toFixed(6),
+                    entry: fillReport.avgFillPrice?.toFixed(2),
+                    slPlaced: protectiveResult.slPlaced,
+                    tpPlaced: protectiveResult.tpPlaced,
+                    protectiveError: protectiveResult.error,
+                  });
 
                   dashboard.setOpenPositions(riskManager.getOpenPositions());
                   dashboard.setDailyPnl(riskManager.getDailyPnl());
@@ -679,9 +762,17 @@ async function main() {
                     tradeRecord.takeProfit ?? 0,
                     voteResult.signal?.confidence ?? 0,
                   );
+                } else {
+                  logger.error('>>> LIVE TRACE: ORDER NOT FILLED', {
+                    coin: primarySymbol,
+                    status: fillReport.status,
+                    error: fillReport.error,
+                  });
                 }
               } else {
-                logger.warn('Signal rejected by risk manager', { reason: riskResult.reason });
+                logger.warn('>>> LIVE TRACE: REJECTED BY RISK MANAGER', {
+                  reason: riskResult.reason,
+                });
               }
             }
           }

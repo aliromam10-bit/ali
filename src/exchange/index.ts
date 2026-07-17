@@ -265,9 +265,10 @@ export class BybitConnector {
         if (!Number.isFinite(size) || size <= 0) continue;
         const sym = (p as any).symbol ?? (p as any).info?.symbol;
         if (!sym) continue;
+        const rawSide = String((p as any).side ?? '').toLowerCase();
         result.push({
           symbol: sym,
-          side: (p as any).side === 'short' ? 'SELL' : 'BUY',
+          side: rawSide === 'short' || rawSide === 'sell' ? 'SELL' : 'BUY',
           size,
           entryPrice: Number((p as any).entryPrice ?? (p as any).info?.avgPrice ?? 0),
           leverage: Number((p as any).leverage ?? (p as any).info?.leverage ?? 0),
@@ -316,7 +317,9 @@ export class BybitConnector {
     const raw = await withRetry(() =>
       this.exchange.fetchOHLCV(symbol, timeframe, undefined, limit),
     );
-    return raw.map((c) => c.map((v) => Number(v ?? 0)) as unknown as number[]);
+    return raw
+      .filter((c) => c.every((v) => v != null))
+      .map((c) => c.map((v) => Number(v)) as unknown as number[]);
   }
 
   /**
@@ -324,11 +327,6 @@ export class BybitConnector {
    * Used by the market scanner to discover all tradable USDT Perpetual Futures.
    */
   async fetchMarkets(): Promise<Record<string, unknown>> {
-    return (await this.exchange.loadMarkets()) as Record<string, unknown>;
-  }
-
-  /** Loads and returns the ccxt markets map. */
-  async loadMarkets(): Promise<Record<string, unknown>> {
     return (await this.exchange.loadMarkets()) as Record<string, unknown>;
   }
 

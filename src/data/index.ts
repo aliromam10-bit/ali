@@ -12,7 +12,7 @@ import { ReasoningFeed } from '../reasoning/feed';
 
 const WASH_TRADE_WINDOW = 60;
 const ORDERBOOK_HISTORY_LEN = 10;
-const MAX_CANDLES = 100;
+const MAX_CANDLES = 250;
 
 function toRawOrderBook(ccxtOrderBook: {
   timestamp?: number;
@@ -114,7 +114,14 @@ export class MarketDataModule {
       if (this.recentTrades.length > WASH_TRADE_WINDOW * 3)
         this.recentTrades = this.recentTrades.slice(-WASH_TRADE_WINDOW * 2);
     }
-    if (candles.length > 0) this.candles = candles;
+    if (candles.length > 0) {
+      // Merge new candles with existing ones to accumulate history over time
+      const merged = new Map<number, RawCandle>();
+      for (const c of [...this.candles, ...candles]) {
+        merged.set(c.timestamp, c);
+      }
+      this.candles = [...merged.values()].sort((a, b) => a.timestamp - b.timestamp);
+    }
   }
 
   private async runManipulationChecks(): Promise<ManipulationReport> {

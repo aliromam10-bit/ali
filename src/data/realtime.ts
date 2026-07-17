@@ -88,6 +88,8 @@ export class BybitRealtime {
   private privateWs: WebSocket | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private privateReconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private wsPingTimer: ReturnType<typeof setInterval> | null = null;
+  private privateWsPingTimer: ReturnType<typeof setInterval> | null = null;
   private reconnectAttempt = 0;
   private stopped = false;
   private handlers = new Map<string, Set<DataHandler>>();
@@ -146,20 +148,25 @@ export class BybitRealtime {
       onClose?: () => void;
     },
     onUnexpectedResponse?: (response: any) => void,
+    pingTimerRef?: { current: ReturnType<typeof setInterval> | null },
   ): WebSocket {
     const ws = new WebSocket(url);
-    let pingTimer: ReturnType<typeof setInterval> | null = null;
 
     ws.on('open', () => {
       logger.info('✓ WebSocket Connected', { url });
       ReasoningFeed.getInstance().push('DATA', `🔌 ✓ WebSocket connected: ${url}`);
       this.reconnectAttempt = 0;
 
-      pingTimer = setInterval(() => {
+      const pingTimer = setInterval(() => {
         if (ws.readyState === WebSocket.OPEN) {
           ws.send(JSON.stringify({ op: 'ping' }));
         }
       }, PING_INTERVAL);
+
+      if (pingTimerRef) {
+        if (pingTimerRef.current) clearInterval(pingTimerRef.current);
+        pingTimerRef.current = pingTimer;
+      }
 
       handlers.onOpen();
     });
@@ -176,7 +183,6 @@ export class BybitRealtime {
 
     if (onUnexpectedResponse) {
       ws.on('unexpected-response', (_request: any, response: any) => {
-        if (pingTimer) clearInterval(pingTimer);
         onUnexpectedResponse(response);
       });
     }
@@ -190,7 +196,10 @@ export class BybitRealtime {
     ws.on('close', (code: number, reason: Buffer) => {
       const reasonStr = reason?.toString() || `code ${code}`;
       logger.warn('WebSocket disconnected', { url, code, reason: reasonStr });
-      if (pingTimer) clearInterval(pingTimer);
+      if (pingTimerRef?.current) {
+        clearInterval(pingTimerRef.current);
+        pingTimerRef.current = null;
+      }
       handlers.onClose?.();
     });
 
@@ -206,6 +215,7 @@ export class BybitRealtime {
 
     const url = this.useFallback ? this.envConfig.wsFallbackUrl : this.envConfig.publicWsUrl;
 
+    const pingRef = { current: this.wsPingTimer };
     this.ws = this.setupWebSocket(
       url,
       {
@@ -242,10 +252,16 @@ export class BybitRealtime {
       },
       (response) => {
         let body = '';
-        response.on('data', (chunk: Buffer) => {
+        let responseConsumed = false;
+        const onData = (chunk: Buffer) => {
           body += chunk.toString();
-        });
-        response.on('end', () => {
+        };
+        const onEnd = () => {
+          if (responseConsumed) return;
+          responseConsumed = true;
+          response.removeListener('data', onData);
+          response.removeListener('end', onEnd);
+
           const statusCode = response.statusCode;
           const statusMessage = response.statusMessage || '';
           logger.error(`WebSocket server returned ${statusCode} ${statusMessage}`, {
@@ -255,8 +271,15 @@ export class BybitRealtime {
             body: body.slice(0, 300),
           });
 
-          this.ws?.removeAllListeners();
-          this.ws = null;
+          if (this.ws) {
+            this.ws.removeAllListeners();
+            this.ws = null;
+          }
+
+          if (pingRef.current) {
+            clearInterval(pingRef.current);
+            pingRef.current = null;
+          }
 
           if (!this.useFallback) {
             this.useFallback = true;
@@ -270,10 +293,13 @@ export class BybitRealtime {
               this.doConnect();
             }, 30000);
           }
-        });
-        response.resume();
+        };
+        response.on('data', onData);
+        response.on('end', onEnd);
       },
+      pingRef,
     );
+    this.wsPingTimer = pingRef.current;
   }
 
   private connectPrivate(): void {
@@ -286,53 +312,64 @@ export class BybitRealtime {
     )
       return;
 
-    this.privateWs = this.setupWebSocket(this.envConfig.privateWsUrl, {
-      onOpen: () => {
-        this.authenticatePrivate();
-      },
-      onMessage: (msg) => {
-        if (msg.op === 'auth') {
-          if (msg.success === true) {
-            logger.info('✓ Private WebSocket authenticated successfully');
-            ReasoningFeed.getInstance().push('DATA', '✅ ✓ Private WS authenticated');
-            this.resubscribePrivate();
-          } else {
-            logger.error('Private WebSocket auth failed — private features unavailable', {
-              error: msg.ret_msg,
-            });
-            ReasoningFeed.getInstance().push('DATA', `⚠️ Private WS auth failed: ${msg.ret_msg}`);
+    const privPingRef = { current: this.privateWsPingTimer };
+    this.privateWs = this.setupWebSocket(
+      this.envConfig.privateWsUrl,
+      {
+        onOpen: () => {
+          this.authenticatePrivate();
+        },
+        onMessage: (msg) => {
+          if (msg.op === 'auth') {
+            if (msg.success === true) {
+              logger.info('✓ Private WebSocket authenticated successfully');
+              ReasoningFeed.getInstance().push('DATA', '✅ ✓ Private WS authenticated');
+              this.resubscribePrivate();
+            } else {
+              logger.error('Private WebSocket auth failed — private features unavailable', {
+                error: msg.ret_msg,
+              });
+              ReasoningFeed.getInstance().push('DATA', `⚠️ Private WS auth failed: ${msg.ret_msg}`);
+            }
+            return;
           }
-          return;
-        }
 
-        if (msg.success === true && msg.op === 'subscribe') {
-          logger.info('✓ Private Subscribed Successfully', { topics: msg.args });
-          return;
-        }
-        if (msg.success === false && msg.op === 'subscribe') {
-          logger.error('Private subscription failed', { error: msg.ret_msg, topics: msg.args });
-          return;
-        }
+          if (msg.success === true && msg.op === 'subscribe') {
+            logger.info('✓ Private Subscribed Successfully', { topics: msg.args });
+            return;
+          }
+          if (msg.success === false && msg.op === 'subscribe') {
+            logger.error('Private subscription failed', { error: msg.ret_msg, topics: msg.args });
+            return;
+          }
 
-        if (!msg.data && !msg.topic) return;
-        const topic: string = msg.topic || '';
+          if (!msg.data && !msg.topic) return;
+          const topic: string = msg.topic || '';
 
-        if (topic === 'position') {
-          this.handlePosition(msg.data);
-        } else if (topic === 'wallet') {
-          this.handleWallet(msg.data);
-        } else if (topic === 'order') {
-          this.handleOrder(msg.data);
-        } else if (topic === 'execution') {
-          this.handleExecution(msg.data);
-        }
+          if (topic === 'position') {
+            this.handlePosition(msg.data);
+          } else if (topic === 'wallet') {
+            this.handleWallet(msg.data);
+          } else if (topic === 'order') {
+            this.handleOrder(msg.data);
+          } else if (topic === 'execution') {
+            this.handleExecution(msg.data);
+          }
+        },
+        onClose: () => {
+          if (this.stopped) return;
+          if (privPingRef.current) {
+            clearInterval(privPingRef.current);
+            privPingRef.current = null;
+          }
+          if (this.privateReconnectTimer) clearTimeout(this.privateReconnectTimer);
+          this.privateReconnectTimer = setTimeout(() => this.connectPrivate(), 5000);
+        },
       },
-      onClose: () => {
-        if (this.stopped) return;
-        if (this.privateReconnectTimer) clearTimeout(this.privateReconnectTimer);
-        this.privateReconnectTimer = setTimeout(() => this.connectPrivate(), 5000);
-      },
-    });
+      undefined,
+      privPingRef,
+    );
+    this.privateWsPingTimer = privPingRef.current;
   }
 
   private authenticatePrivate(): void {
@@ -374,6 +411,10 @@ export class BybitRealtime {
     );
     logger.info(`WebSocket reconnecting in ${delay}ms (attempt ${this.reconnectAttempt})`);
 
+    if (this.wsPingTimer) {
+      clearInterval(this.wsPingTimer);
+      this.wsPingTimer = null;
+    }
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
     this.reconnectTimer = setTimeout(() => {
       if (this.stopped) return;
@@ -435,6 +476,14 @@ export class BybitRealtime {
     this.stopped = true;
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
     if (this.privateReconnectTimer) clearTimeout(this.privateReconnectTimer);
+    if (this.wsPingTimer) {
+      clearInterval(this.wsPingTimer);
+      this.wsPingTimer = null;
+    }
+    if (this.privateWsPingTimer) {
+      clearInterval(this.privateWsPingTimer);
+      this.privateWsPingTimer = null;
+    }
     if (this.ws) {
       try {
         this.ws.close();

@@ -4,6 +4,8 @@ export interface SuperTrendResult {
   direction: number;
 }
 
+import { atr as computeATR } from '../strategy/indicators';
+
 export function supertrend(
   high: number[],
   low: number[],
@@ -22,7 +24,8 @@ export function supertrend(
 
   for (let i = period; i < close.length; i++) {
     const hl2 = (high[i] + low[i]) / 2;
-    const atr = atrValues[i - period];
+    const atrIdx = i - period;
+    const atr = atrIdx < atrValues.length ? atrValues[atrIdx] : atrValues[atrValues.length - 1];
 
     let upper = hl2 + multiplier * atr;
     let lower = hl2 - multiplier * atr;
@@ -48,30 +51,4 @@ export function supertrend(
   }
 
   return result;
-}
-
-function computeATR(high: number[], low: number[], close: number[], period: number): number[] {
-  const tr: number[] = [];
-  for (let i = 1; i < close.length; i++) {
-    const trueRange = Math.max(
-      high[i] - low[i],
-      Math.abs(high[i] - close[i - 1]),
-      Math.abs(low[i] - close[i - 1]),
-    );
-    tr.push(trueRange);
-  }
-  const atr: number[] = [];
-  let sum = 0;
-  for (let i = 0; i < tr.length; i++) {
-    sum += tr[i];
-    if (i >= period - 1) {
-      if (i === period - 1) {
-        atr.push(sum / period);
-      } else {
-        atr.push((atr[atr.length - 1] * (period - 1) + tr[i]) / period);
-      }
-      sum -= tr[i - period + 1] ?? 0;
-    }
-  }
-  return atr;
 }

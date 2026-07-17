@@ -1,5 +1,6 @@
 import { type RawCandle as Candle } from '../data/types';
 import { adx as computeADX, bollinger } from './indicators';
+import { computeVolatility } from '../utils/helpers';
 import {
   TREND_STRATEGIES,
   MEAN_REVERSION_STRATEGIES,
@@ -33,7 +34,7 @@ export class Brain {
     const adxVals = computeADX(highs, lows, closes, 14);
     const adx = adxVals.length > 0 ? adxVals[adxVals.length - 1] : 0;
     const bbWidth = this.computeBBWidth(closes);
-    const volatility = this.computeVolatility(closes);
+    const volatility = computeVolatility(closes);
 
     let regime: MarketRegime;
     if (adx > 25 && closes[closes.length - 1] > closes[Math.floor(closes.length / 2)]) {
@@ -77,14 +78,5 @@ export class Brain {
     if (middle.length === 0) return 0;
     const i = middle.length - 1;
     return middle[i] > 0 ? (upper[i] - lower[i]) / middle[i] : 0;
-  }
-
-  private computeVolatility(closes: number[]): number {
-    if (closes.length < 2) return 0;
-    const returns = [];
-    for (let i = 1; i < closes.length; i++) {
-      returns.push(Math.abs(closes[i] - closes[i - 1]) / closes[i - 1]);
-    }
-    return returns.reduce((a, b) => a + b, 0) / returns.length;
   }
 }

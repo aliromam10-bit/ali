@@ -121,6 +121,7 @@ export class DashboardServer {
   private balanceRefreshHandle: ReturnType<typeof setInterval> | null = null;
   private lastConnectedAt: string | null = null;
   private lastAIRun = 0;
+  private lastTickerAt = 0;
   private balanceFetching = false;
 
   private ticker: any = null;
@@ -463,6 +464,7 @@ export class DashboardServer {
   private setupRealtime(): void {
     this.realtime.on('ticker', (t: any) => {
       this.ticker = t;
+      this.lastTickerAt = Date.now();
       const now = Date.now();
       if (now - this.lastAIRun > 60_000) {
         this.lastAIRun = now;
@@ -678,7 +680,7 @@ export class DashboardServer {
     this.systemData.cpu =
       elapsed > 0 ? Math.min(100, Math.round((deltaCpu / 1000 / elapsed) * 100)) : 0;
     this.systemData.ram = Math.round(process.memoryUsage().heapUsed / 1024 / 1024);
-    this.systemData.latency = Date.now() - this.startTime;
+    this.systemData.latency = this.lastTickerAt > 0 ? Date.now() - this.lastTickerAt : 0;
     this.systemData.ping = this.realtime.isConnected() ? 1 : 0;
     this.systemData.wsConnected = this.realtime.isConnected();
   }

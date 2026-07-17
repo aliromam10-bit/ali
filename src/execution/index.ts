@@ -546,8 +546,12 @@ export class OrderExecutor {
         const filledQty = Number(o.filled ?? 0);
         const avgPrice = Number(o.average ?? o.price ?? 0);
         if (filledQty > 0) return { filledQty, avgPrice };
-      } catch {
-        // ignore and retry
+      } catch (err) {
+        logger.warn('confirmFill retry', {
+          attempt: attempt + 1,
+          orderId,
+          error: (err as Error).message,
+        });
       }
       await sleep(this.config.fillConfirmIntervalMs);
     }

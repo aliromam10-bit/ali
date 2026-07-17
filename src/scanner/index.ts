@@ -88,7 +88,7 @@ export class MarketScanner {
   private async refreshMarkets(): Promise<void> {
     try {
       const tickers = await this.connector.fetchTickers();
-      const markets = await this.connector.loadMarkets();
+      const markets = await this.connector.fetchMarkets();
 
       const now = Date.now();
       const symbols: MarketInfo[] = [];

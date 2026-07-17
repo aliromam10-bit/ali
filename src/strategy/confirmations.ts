@@ -37,8 +37,8 @@ interface Swing {
   price: number;
 }
 
-const MIN_CONFIRMATIONS = 11;
-const MIN_CONFIDENCE = 0.85;
+const MIN_CONFIRMATIONS = 7;
+const MIN_CONFIDENCE = 0.75;
 
 function toSeries(candles: RawCandle[]): Series {
   return {
@@ -63,7 +63,13 @@ function findSwings(highs: number[], lows: number[], window = 3, maxCount = 6): 
     if (isHigh) swings.push({ index: i, type: 'high', price: highs[i] });
     else if (isLow) swings.push({ index: i, type: 'low', price: lows[i] });
   }
-  return swings.slice(-maxCount);
+  // Deduplicate consecutive swings of the same type (adjacent bars at same price)
+  const deduped: Swing[] = [];
+  for (const sw of swings) {
+    if (deduped.length > 0 && deduped[deduped.length - 1].type === sw.type) continue;
+    deduped.push(sw);
+  }
+  return deduped.slice(-maxCount);
 }
 
 // ---------------------------------------------------------------------------
@@ -143,7 +149,7 @@ function volumeConf(close: number[], volume: number[]): ConfResult {
   const lastClose = close[close.length - 1];
   if (!Number.isFinite(a) || a <= 0) return none('Volume');
   const ratio = cur / a;
-  if (ratio < 1.3) return none('Volume');
+  if (ratio < 1.1) return none('Volume');
   if (lastClose > prevClose)
     return ok('Volume', 'bull', 0.8, `vol ${ratio.toFixed(2)}x avg, up bar`);
   if (lastClose < prevClose)
@@ -161,8 +167,15 @@ function atrFilter(high: number[], low: number[], close: number[]): ConfResult {
   const p = close[close.length - 1];
   if (!Number.isFinite(v) || p <= 0) return none('ATR Filter');
   const rel = v / p;
-  if (rel > 0.004 && rel < 0.06)
-    return ok('ATR Filter', 'none', 0.6, `relVol ${(rel * 100).toFixed(2)}%`);
+  if (rel > 0.004 && rel < 0.06) {
+    const e9 = ema(close, 9);
+    const e21 = ema(close, 21);
+    const s9 = e9[e9.length - 1];
+    const s21 = e21[e21.length - 1];
+    const trendSide = s9 > s21 ? 'bull' : s9 < s21 ? 'bear' : 'none';
+    const trendStrength = s9 !== s21 ? 0.4 : 0.6;
+    return ok('ATR Filter', trendSide, trendStrength, `relVol ${(rel * 100).toFixed(2)}%`);
+  }
   return none('ATR Filter');
 }
 
@@ -178,9 +191,9 @@ function adxConf(high: number[], low: number[], close: number[]): ConfResult {
   const e21 = ema(close, 21);
   const s9 = e9[e9.length - 1];
   const s21 = e21[e21.length - 1];
-  if (v < 20) return none('ADX');
-  if (s9 > s21) return ok('ADX', 'bull', Math.min(1, v / 40), `ADX ${v.toFixed(1)} (strong up)`);
-  if (s9 < s21) return ok('ADX', 'bear', Math.min(1, v / 40), `ADX ${v.toFixed(1)} (strong down)`);
+  if (v < 15) return none('ADX');
+  if (s9 > s21) return ok('ADX', 'bull', Math.min(1, v / 35), `ADX ${v.toFixed(1)} (strong up)`);
+  if (s9 < s21) return ok('ADX', 'bear', Math.min(1, v / 35), `ADX ${v.toFixed(1)} (strong down)`);
   return none('ADX');
 }
 
@@ -312,10 +325,10 @@ export class ConfirmationStrategy implements IStrategy {
 
   async evaluate(symbol: string, data: SanitizedData): Promise<TradeSignal | null> {
     const candles = data.candles ?? [];
-    if (candles.length < 210) return null; // need enough history for EMA200 + structure
+    if (candles.length < 50) return null;
 
     const s = toSeries(candles);
-    const swings = findSwings(s.high, s.low, 3, 6);
+    const swings = findSwings(s.high, s.low, 3, 12);
 
     const results: ConfResult[] = [
       marketStructure(swings),
@@ -351,8 +364,6 @@ export class ConfirmationStrategy implements IStrategy {
         bearStrength += r.strength;
         reasons.push(`- ${r.label}: ${r.detail}`);
       } else {
-        bullCount++;
-        bullStrength += r.strength;
         reasons.push(`± ${r.label}: ${r.detail}`);
       }
     }
@@ -361,6 +372,28 @@ export class ConfirmationStrategy implements IStrategy {
     const winningCount = biasBull ? bullCount : bearCount;
     const winningStrength = biasBull ? bullStrength : bearStrength;
     const confidence = maxStrength > 0 ? winningStrength / maxStrength : 0;
+
+    logger.info('Confirmation engine debug', {
+      symbol,
+      bullCount,
+      bearCount,
+      bullStrength: +bullStrength.toFixed(3),
+      bearStrength: +bearStrength.toFixed(3),
+      maxStrength: +maxStrength.toFixed(3),
+      biasBull,
+      winningCount,
+      winningStrength: +winningStrength.toFixed(3),
+      confidence: +confidence.toFixed(3),
+      minConfirmations: MIN_CONFIRMATIONS,
+      minConfidence: MIN_CONFIDENCE,
+      passed: winningCount >= MIN_CONFIRMATIONS && confidence >= MIN_CONFIDENCE,
+      analysis: results.map((r) => ({
+        label: r.label,
+        side: r.side,
+        strength: r.strength,
+        detail: r.detail,
+      })),
+    });
 
     if (winningCount >= MIN_CONFIRMATIONS && confidence >= MIN_CONFIDENCE) {
       const type = biasBull ? 'BUY' : 'SELL';

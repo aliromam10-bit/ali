@@ -403,9 +403,29 @@ export class RiskManager {
     availableBalance: number;
     walletBalance: number;
   } | null> {
-    const balance = await this.fetchUsdtBalance();
-    if (balance === null) return null;
-    return { totalEquity: balance, availableBalance: balance, walletBalance: balance };
+    try {
+      const raw = await this.connector.fetchBalance();
+      const account = (raw.info as any)?.result?.list?.[0];
+      const totalEquity = account?.totalEquity != null ? Number(account.totalEquity) : 0;
+      const availableBalance =
+        account?.totalAvailableBalance != null ? Number(account.totalAvailableBalance) : 0;
+      const walletBalance = account?.walletBalance != null ? Number(account.walletBalance) : 0;
+      if (totalEquity > 0 || availableBalance > 0) {
+        return { totalEquity, availableBalance, walletBalance };
+      }
+      const usdt = raw.USDT;
+      if (usdt) {
+        return {
+          totalEquity: (usdt.free ?? 0) + (usdt.used ?? 0),
+          availableBalance: usdt.free ?? 0,
+          walletBalance: usdt.total ?? 0,
+        };
+      }
+      return null;
+    } catch (err) {
+      logger.error('getBalance failed', { error: (err as Error).message });
+      return null;
+    }
   }
 
   /**
@@ -605,10 +625,13 @@ export class RiskManager {
       }
       if (value !== null && Number.isFinite(value)) {
         this.balanceCache = { value, ts: now };
+      } else {
+        this.balanceCache = null;
       }
       return value;
     } catch (err) {
       logger.error('Risk: fetchUsdtBalance failed', { error: (err as Error).message });
+      this.balanceCache = null;
       return null;
     }
   }

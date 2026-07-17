@@ -227,12 +227,12 @@ export class TradeGuard {
     this.startCooldown(symbol);
   }
 
-  markFilled(symbol: string, orderId?: string): void {
+  markFilled(symbol: string, orderId?: string, side?: TradeSide): void {
     const existing = this.activeTrades.get(symbol);
     if (!existing) {
       this.activeTrades.set(symbol, {
         symbol,
-        side: 'BUY',
+        side: side ?? 'BUY',
         orderId,
         status: 'open',
         startedAt: Date.now(),
