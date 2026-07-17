@@ -72,6 +72,9 @@ async function main() {
     demo: config.bybit.demo,
   };
 
+  const minConfidenceLoaded =
+    riskConfig.demo ? riskConfig.minConfidenceDemo : riskConfig.minConfidence;
+
   logger.info('AlphaPulse starting...', {
     demo: config.bybit.demo,
     leverage: config.bybit.leverage,
@@ -86,6 +89,27 @@ async function main() {
     publicWsUrl: config.bybit.env.publicWsUrl,
     privateWsUrl: config.bybit.env.privateWsUrl,
   });
+
+  // --- Startup configuration banner -------------------------------------------
+  logger.info('=== STARTUP CONFIGURATION BANNER ===', {
+    'Demo mode': config.bybit.demo,
+    'Environment name': config.bybit.demo ? 'DEMO (api-demo.bybit.com)' : 'MAINNET (api.bybit.com)',
+    'API endpoint': config.bybit.env.restUrl,
+    'Minimum confidence loaded': `${(minConfidenceLoaded * 100).toFixed(0)}% (${
+      config.bybit.demo ? 'DEMO min' : 'LIVE min'
+    })`,
+    'Risk %': `${(riskConfig.maxRiskPerTrade * 100).toFixed(1)}%`,
+    'Leverage': `${riskConfig.leverage}x`,
+    'Capital allocation %': `${riskConfig.capitalAllocationPercent}%`,
+    'Min position value USD': `$${riskConfig.minPositionSizeUsd}`,
+  });
+  if (config.bybit.demo && minConfidenceLoaded >= 0.85) {
+    logger.error(
+      'CONFIG ERROR: Demo mode is active but the loaded minimum confidence is ' +
+        `${(minConfidenceLoaded * 100).toFixed(0)}% (>= 85%). Demo mode requires min confidence = 70%. ` +
+        'A stale build or wrong config is being used — fix before trading.',
+    );
+  }
 
   const connector = new BybitConnector(config);
 

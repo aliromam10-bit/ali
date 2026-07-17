@@ -207,6 +207,43 @@ export class RiskManager {
     });
 
     if (positionSize <= 0) {
+      // Full position-size calculation trace so the exact point where the value
+      // collapses to zero is always visible.
+      const riskAmountTrace = allocated * this.config.maxRiskPerTrade;
+      const stopLossDistanceTrace = Math.abs(entryPrice - stopLoss);
+      const rawSizeTrace = stopLossDistanceTrace > 0 ? riskAmountTrace / stopLossDistanceTrace : 0;
+      const maxNotionalTrace = allocated * this.config.leverage;
+      const maxSizeByMarginTrace = entryPrice > 0 ? maxNotionalTrace / entryPrice : 0;
+      const minValidQtyTrace = Math.max(
+        minQty,
+        minNotional > 0 && entryPrice > 0 ? minNotional / entryPrice : 0,
+      );
+      const trace = {
+        symbol: signal.symbol,
+        mode: this.config.demo ? 'DEMO' : 'LIVE',
+        accountBalance: balance.toFixed(2),
+        allocatedCapital: allocated.toFixed(2),
+        capitalAllocationPercent: `${this.config.capitalAllocationPercent.toFixed(0)}%`,
+        riskPercent: `${(this.config.maxRiskPerTrade * 100).toFixed(1)}%`,
+        leverage: this.config.leverage,
+        entryPrice: entryPrice.toFixed(8),
+        stopLoss: stopLoss.toFixed(8),
+        stopLossDistance: stopLossDistanceTrace.toFixed(8),
+        riskAmountTrace: riskAmountTrace.toFixed(4),
+        rawSizeTrace: `${rawSizeTrace.toFixed(8)} = riskAmount(${riskAmountTrace.toFixed(4)}) / stopLossDistance(${stopLossDistanceTrace.toFixed(8)})`,
+        maxNotionalTrace: maxNotionalTrace.toFixed(2),
+        maxSizeByMarginTrace: maxSizeByMarginTrace.toFixed(8),
+        minQty: minQty.toFixed(8),
+        minNotional: minNotional.toFixed(8),
+        qtyStep: qtyStep.toFixed(8),
+        qtyPrecision,
+        minValidQtyTrace: minValidQtyTrace.toFixed(8),
+        steppedDown: steppedDown.toFixed(8),
+        rawSize: rawSize.toFixed(8),
+        roundedSize: roundedSize.toFixed(8),
+        finalPositionSize: positionSize.toFixed(8),
+      };
+      logger.error('POSITION SIZE TRACE — size is zero or negative', trace);
       const reason = `position size is zero or negative (raw ${rawSize.toFixed(8)}, rounded ${roundedSize.toFixed(8)}, min qty ${minQty.toFixed(8)})`;
       this.feed.push('RISK', `❌ Risk manager REJECTED — ${reason}`, signal.symbol);
       logger.info('RISK CHECK', { symbol: signal.symbol, approved: false, reason });
