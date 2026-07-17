@@ -69,11 +69,26 @@ describe('RiskManager safety gates', () => {
     expect(res.reason).toMatch(/already exists/);
   });
 
-  it('rejects when required margin exceeds available balance', async () => {
+  it('auto-sized trade never exceeds the leverage margin cap (stays within allocated capital)', async () => {
+    // Low leverage + full balance: the auto-computed size is capped at
+    // allocated × leverage, so the required margin can never exceed allocated.
     const rm = new RiskManager(mockConnector(10000), { ...defaultRiskConfig, leverage: 0.1 });
     const res = await rm.evaluate(signal({ confidence: 0.95 }), 50000);
-    expect(res.approved).toBe(false);
-    expect(res.reason).toMatch(/insufficient (allocated capital|margin)/);
+    expect(res.approved).toBe(true);
+    const qty = res.approvedSignal!.positionSize;
+    const requiredMargin = (qty * 50000) / 0.1;
+    expect(requiredMargin).toBeLessThanOrEqual(10000 + 1e-6);
+  });
+
+  it('manual order is capped to allocated capital when its margin exceeds it', async () => {
+    const rm = new RiskManager(mockConnector(10000), { ...defaultRiskConfig, leverage: 0.1 });
+    // allocated = 10000 at 0.1x -> max margin 1000 -> max size 0.2 BTC @ 50000.
+    // Requesting 1 BTC (margin 10000) must be capped, not blindly sent.
+    const res = await rm.validateManualOrder('BTC/USDT:USDT', 'BUY', 1, 50000);
+    expect(res.allowed).toBe(true);
+    expect(res.cappedAmount).toBeCloseTo(0.02, 8); // (10000 * 0.1) / 50000
+    const cappedMargin = (res.cappedAmount! * 50000) / 0.1;
+    expect(cappedMargin).toBeLessThanOrEqual(10000 + 1e-6);
   });
 
   it('rejects when reward:risk ratio is below the minimum', async () => {
@@ -242,14 +257,16 @@ describe('Capital allocation', () => {
     expect(rHigh.approvedSignal!.positionSize).toBeGreaterThan(rLow.approvedSignal!.positionSize);
   });
 
-  it('rejects when margin exceeds allocated capital', async () => {
+  it('auto-sized trade stays within allocated capital at 10% allocation', async () => {
     const rm = new RiskManager(mockConnector(), {
       ...defaultRiskConfig,
       leverage: 0.1,
       capitalAllocationPercent: 10,
     });
     const res = await rm.evaluate(signal({ confidence: 0.95 }), 50000);
-    expect(res.approved).toBe(false);
+    expect(res.approved).toBe(true);
+    const requiredMargin = (res.approvedSignal!.positionSize * 50000) / 0.1;
+    expect(requiredMargin).toBeLessThanOrEqual(10000 * 0.1 + 1e-6);
   });
 });
 

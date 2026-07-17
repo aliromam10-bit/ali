@@ -69,6 +69,7 @@ async function main() {
     ...defaultRiskConfig,
     leverage: config.bybit.leverage,
     capitalAllocationPercent: settings.capitalAllocationPercent,
+    demo: config.bybit.demo,
   };
 
   logger.info('AlphaPulse starting...', {

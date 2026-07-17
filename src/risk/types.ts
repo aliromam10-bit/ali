@@ -28,6 +28,19 @@ export interface RiskConfig {
   maxTradesPerDay: number;
   /** Hard cap on the number of losing trades allowed per UTC day (revenge guard). */
   maxLosingTradesPerDay: number;
+  /**
+   * When true the bot runs in Bybit Demo trading mode, where the minimum AI
+   * confidence threshold is relaxed to `minConfidenceDemo` so valid trades are
+   * not blocked unnecessarily. In Live mode (`demo: false`) the stricter
+   * `minConfidence` (85%) is always enforced.
+   */
+  demo: boolean;
+  /**
+   * Minimum AI confidence required to trade while in Demo mode. Kept lower than
+   * `minConfidence` (Live) so the demo account is not blocked by the strict
+   * production threshold. Ignored when `demo` is false.
+   */
+  minConfidenceDemo: number;
 }
 
 // Production defaults per the trading plan:
@@ -53,6 +66,8 @@ export const defaultRiskConfig: RiskConfig = {
   staleOrderMaxAgeMs: 5 * 60 * 1000,
   maxTradesPerDay: 5,
   maxLosingTradesPerDay: 3,
+  demo: true,
+  minConfidenceDemo: 0.7,
 };
 
 export interface RiskEvaluation {

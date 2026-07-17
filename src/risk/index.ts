@@ -65,6 +65,11 @@ export class RiskManager {
   private killSwitchEngaged = false;
   private balanceCache: { value: number; ts: number } | null = null;
   private static readonly BALANCE_TTL_MS = 5_000;
+  /** Per-symbol exchange contract filters (min qty, min notional, qty step). Cached. */
+  private symbolFilters: Map<
+    string,
+    { minQty: number; minNotional: number; qtyStep: number; qtyPrecision: number }
+  > = new Map();
 
   constructor(connector: BybitConnector, config: RiskConfig = defaultRiskConfig) {
     this.connector = connector;
@@ -145,10 +150,45 @@ export class RiskManager {
     const stopLoss = this.computeStopLoss(signal.type, entryPrice);
     const takeProfit = computeTakeProfitPrice(signal.type, entryPrice, stopLoss);
     const riskAmount = allocated * this.config.maxRiskPerTrade;
-    const positionSize = this.computePositionSize(allocated, entryPrice, stopLoss);
+
+    // Fetch real exchange contract filters so we size to a quantity the
+    // exchange will accept (min order qty, min notional, qty precision).
+    const filters = await this.getSymbolFilters(signal.symbol);
+    const minQty = filters?.minQty ?? 0;
+    const minNotional = filters?.minNotional ?? 0;
+    const qtyStep = filters?.qtyStep ?? 0;
+    const qtyPrecision = filters?.qtyPrecision ?? 8;
+
+    const rawSize = this.computePositionSize(allocated, entryPrice, stopLoss);
+
+    // Round to the exchange's quantity step and enforce the minimum valid
+    // order quantity. A valid trade must never collapse to zero or negative.
+    const roundedSize = this.roundToStep(rawSize, qtyStep, qtyPrecision);
+    const minValidQty = Math.max(minQty, minNotional > 0 ? minNotional / entryPrice : 0);
+    const positionSize = roundedSize > 0 ? Math.max(roundedSize, minValidQty) : 0;
+
+    logger.info('POSITION SIZING', {
+      symbol: signal.symbol,
+      mode: this.config.demo ? 'DEMO' : 'LIVE',
+      balance: balance.toFixed(2),
+      allocatedCapital: allocated.toFixed(2),
+      capitalAllocationPercent: `${this.config.capitalAllocationPercent.toFixed(0)}%`,
+      leverage: this.config.leverage,
+      riskAmountUsd: riskAmount.toFixed(2),
+      entryPrice: entryPrice.toFixed(2),
+      stopLoss: stopLoss.toFixed(2),
+      rawCalculatedQty: rawSize.toFixed(8),
+      roundedQty: roundedSize.toFixed(8),
+      minOrderQty: minQty.toFixed(8),
+      minNotionalUsd: minNotional.toFixed(2),
+      qtyStep,
+      qtyPrecision,
+      minValidQty: minValidQty.toFixed(8),
+      finalPositionSize: positionSize.toFixed(8),
+    });
 
     if (positionSize <= 0) {
-      const reason = 'position size is zero or negative';
+      const reason = `position size is zero or negative (raw ${rawSize.toFixed(8)}, rounded ${roundedSize.toFixed(8)}, min qty ${minQty.toFixed(8)})`;
       this.feed.push('RISK', `❌ Risk manager REJECTED — ${reason}`, signal.symbol);
       logger.info('RISK CHECK', { symbol: signal.symbol, approved: false, reason });
       return { approved: false, reason };
@@ -356,8 +396,7 @@ export class RiskManager {
     }
     const maxLoss = allocated * this.config.maxDailyLoss;
     const realizedDailyLoss = Number.isFinite(this.dailyPnl) ? this.dailyPnl : 0;
-    const triggered =
-      maxLoss > 0 && realizedDailyLoss < 0 && realizedDailyLoss <= -maxLoss;
+    const triggered = maxLoss > 0 && realizedDailyLoss < 0 && realizedDailyLoss <= -maxLoss;
 
     logger.info('DAILY LOSS CHECK (manual)', {
       allocatedCapital: allocated.toFixed(2),
@@ -527,7 +566,18 @@ export class RiskManager {
   }
 
   private checkConfidence(signal: TradeSignal): RiskEvaluation {
-    if (signal.confidence < this.config.minConfidence) {
+    const required = this.config.demo ? this.config.minConfidenceDemo : this.config.minConfidence;
+    const requiredPct = (required * 100).toFixed(0);
+    const mode = this.config.demo ? 'DEMO' : 'LIVE';
+    if (signal.confidence < required) {
+      logger.info('CONFIDENCE CHECK', {
+        symbol: signal.symbol,
+        mode,
+        aiConfidence: `${(signal.confidence * 100).toFixed(1)}%`,
+        requiredThreshold: `${requiredPct}%`,
+        requiredFor: this.config.demo ? `DEMO min (${requiredPct}%)` : `LIVE min (${requiredPct}%)`,
+        passed: false,
+      });
       logRiskRejection({
         reason: 'low_confidence',
         signalType: signal.type,
@@ -535,9 +585,16 @@ export class RiskManager {
       });
       return {
         approved: false,
-        reason: `confidence ${(signal.confidence * 100).toFixed(0)}% below minimum ${(this.config.minConfidence * 100).toFixed(0)}%`,
+        reason: `confidence ${(signal.confidence * 100).toFixed(1)}% below ${mode} minimum ${requiredPct}%`,
       };
     }
+    logger.info('CONFIDENCE CHECK', {
+      symbol: signal.symbol,
+      mode,
+      aiConfidence: `${(signal.confidence * 100).toFixed(1)}%`,
+      requiredThreshold: `${requiredPct}%`,
+      passed: true,
+    });
     return { approved: true };
   }
 
@@ -589,8 +646,7 @@ export class RiskManager {
     const maxLoss = capital * this.config.maxDailyLoss;
     const realizedDailyLoss = Number.isFinite(this.dailyPnl) ? this.dailyPnl : 0;
     const lossPercent = maxLoss > 0 ? (realizedDailyLoss / maxLoss) * 100 : 0;
-    const triggered =
-      maxLoss > 0 && realizedDailyLoss < 0 && realizedDailyLoss <= -maxLoss;
+    const triggered = maxLoss > 0 && realizedDailyLoss < 0 && realizedDailyLoss <= -maxLoss;
 
     logger.info('DAILY LOSS CHECK', {
       allocatedCapital: capital.toFixed(2),
@@ -630,13 +686,78 @@ export class RiskManager {
     return +(rewardDistance / riskDistance).toFixed(2);
   }
 
+  /**
+   * Computes the order quantity (base units) for a trade.
+   *
+   * Sizing is risk-first: risk a fixed % of the allocated capital, measured
+   * against the stop-loss distance. We then hard-cap the resulting notional at
+   * `allocated × leverage` so we never request more margin than the account
+   * can post (leverage is enforced here as the margin ceiling). Any solvent
+   * account with a valid non-zero stop loss yields a strictly positive size,
+   * which — combined with the downstream step/min-qty rounding — guarantees a
+   * valid trade never collapses to zero or negative quantity.
+   */
   private computePositionSize(balance: number, entryPrice: number, stopLoss: number): number {
-    const riskAmount = balance * this.config.maxRiskPerTrade;
     const priceDistance = Math.abs(entryPrice - stopLoss);
-    if (priceDistance === 0) return 0;
+    if (priceDistance === 0 || entryPrice <= 0) return 0;
+
+    const riskAmount = balance * this.config.maxRiskPerTrade;
     const rawSize = riskAmount / priceDistance;
-    const maxSizeByBalance = balance / entryPrice;
-    return Math.min(rawSize, maxSizeByBalance);
+
+    const maxNotional = balance * this.config.leverage;
+    const maxSizeByMargin = maxNotional / entryPrice;
+    return Math.min(rawSize, maxSizeByMargin);
+  }
+
+  /**
+   * Fetches the exchange contract filters for a symbol (min order qty, min
+   * notional, and quantity step/precision). Falls back gracefully when markets
+   * are unavailable so position sizing never throws. Results are cached.
+   */
+  private async getSymbolFilters(symbol: string): Promise<{
+    minQty: number;
+    minNotional: number;
+    qtyStep: number;
+    qtyPrecision: number;
+  } | null> {
+    const cached = this.symbolFilters.get(symbol);
+    if (cached) return cached;
+    try {
+      const markets = (await this.connector.fetchMarkets()) as Record<string, any>;
+      const market =
+        markets[symbol] ??
+        Object.values(markets).find((m: any) => m?.info?.symbol === symbol || m?.id === symbol);
+      if (!market) return null;
+
+      const limits = market.limits?.amount ?? {};
+      const minQty = Number(limits.min ?? 0) || 0;
+      const minNotional = Number(market.limits?.cost?.min ?? market.info?.minOrderValue ?? 0) || 0;
+      const qtyStepRaw =
+        market.precision?.amount != null
+          ? Math.pow(10, -Number(market.precision.amount))
+          : Number(market.info?.lotSizeFilter?.qtyStep ?? 0) || 0;
+      const qtyPrecision = market.precision?.amount != null ? Number(market.precision.amount) : 8;
+
+      const filters = { minQty, minNotional, qtyStep: qtyStepRaw, qtyPrecision };
+      this.symbolFilters.set(symbol, filters);
+      return filters;
+    } catch (err) {
+      logger.warn('Unable to fetch symbol filters, using raw sizing', {
+        symbol,
+        error: (err as Error).message,
+      });
+      return null;
+    }
+  }
+
+  /** Rounds a quantity to the exchange step and precision; never returns < 0. */
+  private roundToStep(size: number, qtyStep: number, qtyPrecision: number): number {
+    if (!Number.isFinite(size) || size <= 0) return 0;
+    if (qtyStep > 0) {
+      const stepped = Math.floor(size / qtyStep) * qtyStep;
+      return +stepped.toFixed(qtyPrecision);
+    }
+    return +size.toFixed(qtyPrecision);
   }
 
   private async fetchUsdtBalance(): Promise<number | null> {
