@@ -161,28 +161,47 @@ export class RiskManager {
 
     const rawSize = this.computePositionSize(allocated, entryPrice, stopLoss);
 
-    // Round to the exchange's quantity step and enforce the minimum valid
-    // order quantity. A valid trade must never collapse to zero or negative.
-    const roundedSize = this.roundToStep(rawSize, qtyStep, qtyPrecision);
+    // Smallest quantity the exchange will accept for this symbol/price.
     const minValidQty = Math.max(minQty, minNotional > 0 ? minNotional / entryPrice : 0);
-    const positionSize = roundedSize > 0 ? Math.max(roundedSize, minValidQty) : 0;
+
+    // Round the risk-based size DOWN to the exchange step, but never let the
+    // rounding itself zero out a trade that the exchange would accept. If the
+    // step-rounded value collapses to 0 yet a positive quantity is valid,
+    // fall back to the minimum valid quantity (rounded UP to the step).
+    const steppedDown = this.roundToStep(rawSize, qtyStep, qtyPrecision);
+    let roundedSize = steppedDown;
+    let positionSize = 0;
+    if (rawSize > 0) {
+      if (steppedDown > 0) {
+        positionSize = Math.max(steppedDown, minValidQty);
+      } else if (minValidQty > 0) {
+        roundedSize = this.roundUpToStep(minValidQty, qtyStep, qtyPrecision);
+        positionSize = roundedSize;
+      } else {
+        // No exchange minimum known and step-rounding zeroed it: keep the
+        // raw positive size (clamped to precision) so the trade survives.
+        roundedSize = +rawSize.toFixed(qtyPrecision);
+        positionSize = roundedSize;
+      }
+    }
 
     logger.info('POSITION SIZING', {
       symbol: signal.symbol,
       mode: this.config.demo ? 'DEMO' : 'LIVE',
-      balance: balance.toFixed(2),
+      accountBalance: balance.toFixed(2),
+      availableBalance: balance.toFixed(2),
       allocatedCapital: allocated.toFixed(2),
       capitalAllocationPercent: `${this.config.capitalAllocationPercent.toFixed(0)}%`,
+      riskPercent: `${(this.config.maxRiskPerTrade * 100).toFixed(1)}%`,
       leverage: this.config.leverage,
+      entryPrice: entryPrice.toFixed(8),
+      stopLoss: stopLoss.toFixed(8),
+      stopLossDistance: Math.abs(entryPrice - stopLoss).toFixed(8),
       riskAmountUsd: riskAmount.toFixed(2),
-      entryPrice: entryPrice.toFixed(2),
-      stopLoss: stopLoss.toFixed(2),
-      rawCalculatedQty: rawSize.toFixed(8),
-      roundedQty: roundedSize.toFixed(8),
-      minOrderQty: minQty.toFixed(8),
-      minNotionalUsd: minNotional.toFixed(2),
-      qtyStep,
-      qtyPrecision,
+      rawPositionSize: rawSize.toFixed(8),
+      roundedPositionSize: roundedSize.toFixed(8),
+      bybitMinQty: minQty.toFixed(8),
+      bybitStepSize: qtyStep.toFixed(8),
       minValidQty: minValidQty.toFixed(8),
       finalPositionSize: positionSize.toFixed(8),
     });
@@ -750,11 +769,21 @@ export class RiskManager {
     }
   }
 
-  /** Rounds a quantity to the exchange step and precision; never returns < 0. */
+  /** Rounds a quantity DOWN to the exchange step and precision; never returns < 0. */
   private roundToStep(size: number, qtyStep: number, qtyPrecision: number): number {
     if (!Number.isFinite(size) || size <= 0) return 0;
     if (qtyStep > 0) {
       const stepped = Math.floor(size / qtyStep) * qtyStep;
+      return +stepped.toFixed(qtyPrecision);
+    }
+    return +size.toFixed(qtyPrecision);
+  }
+
+  /** Rounds a quantity UP to the exchange step and precision; never returns < 0. */
+  private roundUpToStep(size: number, qtyStep: number, qtyPrecision: number): number {
+    if (!Number.isFinite(size) || size <= 0) return 0;
+    if (qtyStep > 0) {
+      const stepped = Math.ceil(size / qtyStep) * qtyStep;
       return +stepped.toFixed(qtyPrecision);
     }
     return +size.toFixed(qtyPrecision);

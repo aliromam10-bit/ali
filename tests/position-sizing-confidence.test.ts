@@ -143,4 +143,22 @@ describe('Position sizing never yields zero or negative quantity', () => {
     expect(res.approved).toBe(true);
     expect(res.approvedSignal!.positionSize).toBeGreaterThan(0);
   });
+
+  it('regression: step-rounding must NOT floor a valid trade to zero', async () => {
+    // Small balance + high price -> risk-based size (0.002) is below one step
+    // (0.01). The old code floored it to 0 and rejected. It must now fall
+    // back to the exchange minimum valid quantity.
+    const markets = {
+      'BTC/USDT:USDT': {
+        limits: { amount: { min: 0.01 }, cost: { min: 5 } },
+        precision: { amount: 2 },
+        info: { symbol: 'BTC/USDT:USDT' },
+      },
+    } as unknown as Record<string, unknown>;
+    const rm = new RiskManager(makeConnector(100, markets), demoConfig);
+    const res = await rm.evaluate(makeSignal(), 50000);
+    expect(res.approved).toBe(true);
+    expect(res.approvedSignal!.positionSize).toBeGreaterThan(0);
+    expect(res.approvedSignal!.positionSize).toBeCloseTo(0.01, 8);
+  });
 });
