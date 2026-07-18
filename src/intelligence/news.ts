@@ -53,6 +53,7 @@ export class NewsFilter {
     this.feed = ReasoningFeed.getInstance();
     this.file = path.join(getDataDir(), 'news-calendar.json');
     this.load();
+    this.clean();
   }
 
   setConfig(config: Partial<NewsFilterConfig>): void {
@@ -86,10 +87,16 @@ export class NewsFilter {
     }
   }
 
-  /** Adds or replaces events in the calendar (dedupes by time+title). */
+  /** Adds or replaces events in the calendar (dedupes by title + fuzzy time). */
   addEvents(events: NewsEvent[]): void {
     for (const e of events) {
-      const exists = this.events.some((x) => x.time === e.time && x.title === e.title);
+      const eTime = new Date(e.time).getTime();
+      if (!Number.isFinite(eTime)) continue;
+      const exists = this.events.some((x) => {
+        if (x.title !== e.title) return false;
+        const xTime = new Date(x.time).getTime();
+        return Number.isFinite(xTime) && Math.abs(xTime - eTime) < 60_000;
+      });
       if (!exists) this.events.push(e);
     }
     this.save();
@@ -98,7 +105,29 @@ export class NewsFilter {
   /** Removes events older than `olderThanMs` (housekeeping). */
   prune(olderThanMs = 7 * 24 * 60 * 60 * 1000): void {
     const cutoff = Date.now() - olderThanMs;
+    const before = this.events.length;
     this.events = this.events.filter((e) => new Date(e.time).getTime() >= cutoff);
+    if (this.events.length !== before) this.save();
+  }
+
+  /**
+   * Removes events that don't match known built-in titles or have no source
+   * (likely test/debug artifacts that polluted the calendar).
+   */
+  clean(): void {
+    const knownTitles = new Set([
+      'FOMC Rate Decision',
+      'US CPI Inflation Report',
+      'US Nonfarm Payrolls',
+    ]);
+    const before = this.events.length;
+    this.events = this.events.filter(
+      (e) => knownTitles.has(e.title) || e.source === 'builtin-recurring',
+    );
+    if (this.events.length !== before) {
+      logger.info('NewsFilter: cleaned spurious events', { removed: before - this.events.length });
+      this.save();
+    }
   }
 
   /**
