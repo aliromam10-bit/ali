@@ -1,6 +1,7 @@
 import type { Order } from 'ccxt';
 import { type BybitConnector } from '../exchange';
 import { type ApprovedTradeSignal } from '../risk/types';
+import { validateTakeProfit, validateStopLoss, recalculateTakeProfit, recalculateStopLoss } from '../risk';
 import { logger } from '../utils';
 import { ReasoningFeed } from '../reasoning/feed';
 import { sleep } from '../utils/helpers';
@@ -698,6 +699,47 @@ export class OrderExecutor {
       return { slPlaced: false, tpPlaced: false, error: 'invalid SL/TP or amount' };
     }
 
+    const side = signal.type as 'BUY' | 'SELL';
+
+    // Fetch current market price to validate and (if needed) recalculate SL/TP
+    // so stale values computed at signal time don't get rejected by the exchange.
+    let currentPrice = 0;
+    try {
+      const ticker = await this.connector.fetchTicker(signal.symbol);
+      currentPrice = Number(
+        (ticker as { last?: number; lastPrice?: number }).last ??
+          (ticker as { lastPrice?: number }).lastPrice ??
+          0,
+      );
+    } catch {
+      logger.warn('placeProtectiveOrders: unable to fetch current price, using signal values', {
+        symbol: signal.symbol,
+      });
+    }
+
+    let sl = signal.stopLoss;
+    let tp = signal.takeProfit;
+    if (currentPrice > 0) {
+      if (!validateTakeProfit(side, tp, currentPrice)) {
+        tp = recalculateTakeProfit(side, currentPrice, sl);
+        logger.info('placeProtectiveOrders: recalculated stale TP', {
+          symbol: signal.symbol,
+          oldTp: signal.takeProfit,
+          newTp: tp,
+          currentPrice,
+        });
+      }
+      if (!validateStopLoss(side, sl, currentPrice)) {
+        sl = recalculateStopLoss(side, currentPrice);
+        logger.info('placeProtectiveOrders: recalculated stale SL', {
+          symbol: signal.symbol,
+          oldSl: signal.stopLoss,
+          newSl: sl,
+          currentPrice,
+        });
+      }
+    }
+
     // Protective SL/TP are placed via Bybit's position trading-stop API
     // (tpslMode: 'Full', Market order type). This mechanism is inherently
     // reduce-only and close-on-trigger — it can only ever reduce/close the
@@ -707,20 +749,20 @@ export class OrderExecutor {
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       const result = await this.connector.setTradingStop(
         signal.symbol,
-        signal.stopLoss,
-        signal.takeProfit,
-        signal.type as 'BUY' | 'SELL',
+        sl,
+        tp,
+        side,
       );
 
       if (result.ok) {
         logger.info('Protective orders placed', {
           symbol: signal.symbol,
-          stopLoss: signal.stopLoss,
-          takeProfit: signal.takeProfit,
+          stopLoss: sl,
+          takeProfit: tp,
         });
         this.feed.push(
           'EXECUTION',
-          `🛡️ SL $${signal.stopLoss.toFixed(2)} / TP $${signal.takeProfit.toFixed(2)} placed on ${signal.symbol}`,
+          `🛡️ SL $${sl.toFixed(2)} / TP $${tp.toFixed(2)} placed on ${signal.symbol}`,
           signal.symbol,
         );
         return { slPlaced: true, tpPlaced: true };

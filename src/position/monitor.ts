@@ -1,5 +1,5 @@
 import { type BybitConnector } from '../exchange';
-import { type RiskManager } from '../risk';
+import { type RiskManager, validateTakeProfit, validateStopLoss, recalculateTakeProfit, recalculateStopLoss } from '../risk';
 import { type TradeRecord } from '../risk/types';
 import { logger } from '../utils';
 import { ReasoningFeed } from '../reasoning/feed';
@@ -125,7 +125,7 @@ export class PositionMonitor {
       const beSl = isLong
         ? pos.entryPrice * (1 - this.config.beBufferPercent)
         : pos.entryPrice * (1 + this.config.beBufferPercent);
-      await this.updateStop(pos, beSl);
+      await this.updateStop(pos, beSl, price);
       this.breakeven.add(pos.symbol);
       this.trailBaseRisk.set(pos.symbol, riskDist);
       logger.info('PositionMonitor: moved SL to breakeven', {
@@ -152,7 +152,7 @@ export class PositionMonitor {
         this.config.trailingMultiple,
       );
       if (improved) {
-        await this.updateStop(pos, candidate);
+        await this.updateStop(pos, candidate, price);
         pos.stopLoss = candidate;
         logger.info('PositionMonitor: trailed SL', {
           symbol: pos.symbol,
@@ -230,7 +230,7 @@ export class PositionMonitor {
     else this.partialTpIndex.set(pos.symbol, nextIdx);
   }
 
-  private async updateStop(pos: TradeRecord, newSl: number): Promise<void> {
+  private async updateStop(pos: TradeRecord, newSl: number, currentPrice: number): Promise<void> {
     // Never send a zero/negative TP to the exchange — a missing take-profit must
     // not be silently turned into a market-close trigger. Skip the update if the
     // protective orders were never properly established.
@@ -240,9 +240,36 @@ export class PositionMonitor {
       });
       return;
     }
-    const result = await this.connector.setTradingStop(pos.symbol, newSl, pos.takeProfit, pos.side);
+
+    const side = pos.side as 'BUY' | 'SELL';
+
+    // Validate TP against current market price; recalculate if stale.
+    let tp = pos.takeProfit;
+    if (!validateTakeProfit(side, tp, currentPrice)) {
+      tp = recalculateTakeProfit(side, currentPrice, pos.stopLoss!);
+      logger.info('PositionMonitor: recalculated stale TP', {
+        symbol: pos.symbol,
+        oldTp: pos.takeProfit,
+        newTp: tp,
+        currentPrice,
+      });
+    }
+
+    // Validate SL against current market price; recalculate if invalid.
+    let sl = newSl;
+    if (!validateStopLoss(side, sl, currentPrice)) {
+      sl = recalculateStopLoss(side, currentPrice);
+      logger.info('PositionMonitor: recalculated stale SL', {
+        symbol: pos.symbol,
+        oldSl: newSl,
+        newSl: sl,
+        currentPrice,
+      });
+    }
+
+    const result = await this.connector.setTradingStop(pos.symbol, sl, tp, pos.side);
     if (!result.ok) {
-      logger.warn('PositionMonitor: failed to update SL', {
+      logger.warn('PositionMonitor: failed to update SL/TP', {
         symbol: pos.symbol,
         error: result.message,
       });
