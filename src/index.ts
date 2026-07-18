@@ -798,7 +798,10 @@ async function main() {
       }
 
       const tradableSymbols = scanner.getTradableSymbols();
-      if (tradableSymbols.length === 0) return;
+      if (tradableSymbols.length === 0) {
+        dashboard.setMultiSymbolAnalysis([]);
+        return; // finally block below still resets polling + restarts timer
+      }
 
       // Filter out symbols that already have an open position
       const openPositions = riskManager.getOpenPositions();
@@ -874,6 +877,13 @@ async function main() {
         if (riskManager.getOpenPositions().length >= riskManager.getConfig().maxOpenPositions)
           break;
 
+        // Evaluate strategies first — always produce audit records for the
+        // dashboard's Strategy Votes panel, regardless of subsequent blocks.
+        const voteResult = await engine.evaluate(symbol, sanitizedData);
+        dashboard.pushAuditRecord(voteResult.auditRecord);
+        dashboard.setStrategyPerformances(engine.getStrategyPerformances());
+        dashboard.setTradeResults(engine.getTradeResults());
+
         if (sanitizedData.manipulationReport) {
           dashboard.pushManipulationReport(sanitizedData.manipulationReport);
         }
@@ -895,11 +905,6 @@ async function main() {
           });
           continue;
         }
-
-        const voteResult = await engine.evaluate(symbol, sanitizedData);
-        dashboard.pushAuditRecord(voteResult.auditRecord);
-        dashboard.setStrategyPerformances(engine.getStrategyPerformances());
-        dashboard.setTradeResults(engine.getTradeResults());
 
         if (!voteResult.signal) {
           logger.debug('No consensus signal', { symbol });

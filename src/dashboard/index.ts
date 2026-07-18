@@ -479,6 +479,7 @@ export class DashboardServer {
       };
     } catch (err) {
       logger.warn('refreshReferenceAnalysis failed', { error: (err as Error).message });
+      ReasoningFeed.getInstance().push('SYSTEM', `⚠️ Risk analysis fetch failed: ${(err as Error).message}`);
     }
   }
 
