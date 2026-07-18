@@ -106,7 +106,7 @@ describe('news filter', () => {
 describe('ai trade journal', () => {
   it('records trades and learns per-feature edges', () => {
     const j = new AiTradeJournal();
-    const before = j.getStats().total;
+    const beforeStats = j.getStats();
     for (let k = 0; k < 3; k++) {
       j.recordTrade({
         symbol: 'BTC/USDT:USDT',
@@ -130,8 +130,8 @@ describe('ai trade journal', () => {
       });
     }
     const stats = j.getStats();
-    expect(stats.total - before).toBe(3);
-    expect(stats.wins - before).toBe(3);
+    expect(stats.total - beforeStats.total).toBe(3);
+    expect(stats.wins - beforeStats.wins).toBe(3);
     expect(j.featureStats().length).toBeGreaterThan(0);
   });
 });

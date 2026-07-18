@@ -199,7 +199,8 @@ export class PositionMonitor {
     try {
       const result = await this.connector.scalePosition(pos.symbol, pos.side, level.fraction);
       if (result.ok) {
-        const remaining = (pos.positionSize *= 1 - level.fraction);
+        const remaining = pos.positionSize * (1 - level.fraction);
+        this.riskManager.adjustPositionSize(pos.symbol, remaining);
         this.feed.push(
           'RISK',
           `💰 Partial TP on ${pos.symbol} — closed ${(level.fraction * 100).toFixed(0)}% at ~$${price.toFixed(2)} (${level.rMultiple}R), ${((1 - level.fraction) * 100).toFixed(0)}% remaining`,

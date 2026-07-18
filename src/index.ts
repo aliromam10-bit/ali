@@ -1261,7 +1261,7 @@ async function main() {
   }, 60 * 1000);
 
   let shuttingDown = false;
-  async function shutdown(signal: string): Promise<void> {
+  async function shutdown(signal: string, exitCode = 0): Promise<void> {
     if (shuttingDown) return;
     shuttingDown = true;
     stopped = true;
@@ -1289,7 +1289,7 @@ async function main() {
     telegram.botStopped();
     await new Promise((r) => setTimeout(r, 100));
     logger.info('Bot stopped cleanly');
-    process.exit(0);
+    process.exit(exitCode);
   }
 
   telegram.botStarted();
@@ -1302,13 +1302,13 @@ async function main() {
       error: (err as Error).message,
       stack: (err as Error).stack,
     });
-    void shutdown('uncaughtException');
+    void shutdown('uncaughtException', 1);
   });
   process.on('unhandledRejection', (reason) => {
     logger.error('Unhandled rejection — exiting for restart', {
       error: reason instanceof Error ? reason.message : String(reason),
     });
-    void shutdown('unhandledRejection');
+    void shutdown('unhandledRejection', 1);
   });
 }
 

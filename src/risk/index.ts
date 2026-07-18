@@ -408,6 +408,15 @@ export class RiskManager {
   }
 
   /**
+   * Adjusts the position size for a symbol after a scale-in or partial TP.
+   * Keeps the risk manager's internal bookkeeping in sync with the exchange.
+   */
+  adjustPositionSize(symbol: string, newSize: number): void {
+    const pos = this.openPositions.find((p) => p.symbol === symbol);
+    if (pos) pos.positionSize = newSize;
+  }
+
+  /**
    * Reconciles open exchange positions into the risk manager after a restart so
    * the bot will not open a duplicate position for a symbol it already holds.
    * Returns the number of positions that were synced. SL/TP are derived from the

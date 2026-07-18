@@ -82,17 +82,17 @@ export class PositionScaler {
       const result = await this.connector.scaleInPosition(pos.symbol, pos.side, addQty);
       if (result.ok && result.filledQty > 0) {
         this.scaleInCount.set(pos.symbol, done + 1);
-        // Reflect the larger size in the risk manager's bookkeeping.
-        same.positionSize = currentTotal + result.filledQty;
+        const newSize = currentTotal + result.filledQty;
+        this.riskManager.adjustPositionSize(pos.symbol, newSize);
         this.feed.push(
           'RISK',
-          `📈 Scaled IN ${pos.symbol} — added ${result.filledQty.toFixed(6)} (total ${same.positionSize.toFixed(6)}), now ${done + 1}/${this.config.maxScaleIns}`,
+          `📈 Scaled IN ${pos.symbol} — added ${result.filledQty.toFixed(6)} (total ${newSize.toFixed(6)}), now ${done + 1}/${this.config.maxScaleIns}`,
           pos.symbol,
         );
         logger.info('PositionScaler: scaled in', {
           symbol: pos.symbol,
           added: result.filledQty,
-          totalSize: same.positionSize,
+          totalSize: newSize,
         });
         return result.filledQty;
       }
