@@ -900,6 +900,22 @@ export class DashboardServer {
   }
 
   private collectPayload(): WsPayload {
+    logger.debug('collectPayload: data availability', {
+      hasTicker: !!this.ticker,
+      hasNewsFilter: !!this.newsFilter,
+      hasAiTradeJournal: !!this.aiTradeJournal,
+      hasPositionScaler: !!this.positionScaler,
+      hasPerformanceAnalytics: !!this.performanceAnalytics,
+      hasReferenceAnalysis: !!this.referenceAnalysis,
+      hasLatestAuditRecord: !!this.latestAuditRecord,
+      hasStrategyEngine: !!this.strategyEngine,
+      strategyPerformanceCount: this.strategyPerformances.length,
+      candlesCount: this.candlesByTF.get('1')?.length ?? 0,
+      riskPanelValues: JSON.stringify(this.riskPanel),
+      aiTrend: this.cachedIndicators.trend,
+      aiBuyProb: this.cachedIndicators.buyProbability,
+    });
+
     const tk = this.ticker || {};
     const price = tk?.lastPrice || 0;
     const mark = tk?.markPrice || 0;
@@ -1079,9 +1095,42 @@ export class DashboardServer {
   }
 
   private broadcast(): void {
-    if (this.wss.clients.size === 0) return;
-    const payload = this.collectPayload();
-    const msg = JSON.stringify(payload);
+    if (this.wss.clients.size === 0) {
+      logger.debug('broadcast: no connected clients');
+      return;
+    }
+    let payload: WsPayload;
+    try {
+      payload = this.collectPayload();
+    } catch (err) {
+      logger.error('broadcast: collectPayload threw', { error: (err as Error).message });
+      return;
+    }
+    let msg: string;
+    try {
+      msg = JSON.stringify(payload);
+    } catch (err) {
+      logger.error('broadcast: JSON.stringify threw', {
+        error: (err as Error).message,
+        keys: Object.keys(payload.data),
+      });
+      return;
+    }
+    logger.debug('broadcast: sending payload', {
+      clientCount: this.wss.clients.size,
+      payloadSize: msg.length,
+      hasAudit: !!payload.data.audit,
+      hasStrategyVotes: !!payload.data.strategyVotes,
+      hasReferenceAnalysis: !!payload.data.advancedAnalysis,
+      hasNews: !!payload.data.news,
+      hasJournal: !!payload.data.journal,
+      hasScaler: !!payload.data.scaler,
+      hasPerfAnalytics: !!payload.data.performanceAnalytics,
+      strategyPerfCount: (payload.data.strategyPerformances as any[])?.length ?? -1,
+      hasRisk: !!payload.data.risk,
+      hasAI: !!payload.data.ai,
+      hasExecution: !!payload.data.execution,
+    });
     for (const client of this.wss.clients) {
       if (client.readyState === WebSocket.OPEN) client.send(msg);
     }
@@ -1096,7 +1145,14 @@ export class DashboardServer {
         return;
       }
     }
-    ws.send(JSON.stringify(this.collectPayload()));
+    try {
+      const initialPayload = JSON.stringify(this.collectPayload());
+      ws.send(initialPayload);
+    } catch (err) {
+      logger.error('handleWsConnection: failed to send initial payload', {
+        error: (err as Error).message,
+      });
+    }
     ws.on('close', () => {});
   }
 

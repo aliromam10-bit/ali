@@ -1107,7 +1107,9 @@ body{
 <div id="toast" class="toast" style="display:none"></div>
 
 <script>
-const WS_URL = `ws${location.protocol === 'https:' ? 's' : ''}://${location.host}`;
+const WS_KEY = typeof DASHBOARD_API_KEY !== 'undefined' && DASHBOARD_API_KEY ? DASHBOARD_API_KEY : '';
+const WS_URL = `ws${location.protocol === 'https:' ? 's' : ''}://${location.host}${WS_KEY ? '?apiKey=' + encodeURIComponent(WS_KEY) : ''}`;
+console.log('[WS] URL:', WS_URL.replace(WS_KEY ? WS_KEY : '', WS_KEY ? '***' : '(none)'));
 let ws = null;
 let state = null;
 let currentTF = '1';
@@ -1116,8 +1118,10 @@ let reconnectTimer = null;
 
 function connectWS(){
   if(ws && ws.readyState === 1) return;
+  console.log('[WS] Connecting to', WS_URL);
   ws = new WebSocket(WS_URL);
   ws.onopen = () => {
+    console.log('[WS] Connected');
     document.getElementById('connDot').className = 'dot green';
     if(reconnectTimer){clearTimeout(reconnectTimer);reconnectTimer=null}
   };
@@ -1125,49 +1129,87 @@ function connectWS(){
     try{
       const p = JSON.parse(e.data);
       if(p.type === 'dashboard'){
-        state = p.data;
+        const d = p.data;
+        console.log('[WS] Received dashboard data keys:', Object.keys(d));
+        console.log('[WS] Field availability:', {
+          market: !!d.market,
+          ai: !!d.ai,
+          risk: !!d.risk,
+          execution: !!d.execution,
+          advancedAnalysis: !!d.advancedAnalysis,
+          strategyPerformances: Array.isArray(d.strategyPerformances) ? d.strategyPerformances.length : d.strategyPerformances,
+          news: !!d.news,
+          journal: !!d.journal,
+          audit: !!d.audit,
+          strategyVotes: !!d.strategyVotes,
+          scaler: !!d.scaler,
+          performanceAnalytics: !!d.performanceAnalytics,
+        });
+        if(d.ai) console.log('[WS] AI data:', { trend: d.ai.trend, buyProb: d.ai.buyProbability, rsi: d.ai.rsi });
+        if(d.risk) console.log('[WS] Risk data:', JSON.stringify(d.risk));
+        if(d.advancedAnalysis) console.log('[WS] AdvancedAnalysis keys:', Object.keys(d.advancedAnalysis));
+        if(d.news) console.log('[WS] News:', { blocked: d.news.blocked, upcoming: d.news.upcoming?.length });
+        if(d.journal) console.log('[WS] Journal:', { entries: d.journal.entries?.length, stats: !!d.journal.stats });
+        state = d;
+        console.log('[WS] Calling render()');
         render();
+        console.log('[WS] render() completed');
       }
-    }catch(ex){}
+    }catch(ex){
+      console.error('[WS] Error processing message:', ex);
+    }
   };
-  ws.onclose = () => {
+  ws.onclose = (evt) => {
+    console.log('[WS] Closed code:', evt.code, 'reason:', evt.reason);
     document.getElementById('connDot').className = 'dot red';
     reconnectTimer = setTimeout(connectWS, 2000);
   };
-  ws.onerror = () => ws && ws.close();
+  ws.onerror = (err) => {
+    console.error('[WS] Error event:', err);
+    ws && ws.close();
+  };
 }
 connectWS();
 
 function render(){
-  if(!state) return;
+  if(!state){ console.warn('[Render] state is null, skipping'); return; }
   const d = state;
-  renderTicker(d.market);
-  renderBalance(d.balance);
-  renderPnl(d.balance);
-  renderStats(d.performance);
-  renderPositions(d.positions);
-  renderRisk(d.risk);
-  renderCapital(d.capital);
-  renderAI(d.ai);
-  renderConfidence(d);
-  renderVotes(d);
-  renderExecution(d.execution);
-  renderTradeHistory(d);
-  renderAdvanced(d.advancedAnalysis);
-  renderSystem(d.system);
-  renderPerf(d.strategyPerformances);
-  renderNews(d.news);
-  renderScaler(d.scaler);
-  renderJournal(d.journal);
-  renderPerfAnalytics(d.performanceAnalytics);
-  renderScanner(d);
-  renderPortfolio(d);
-  renderLogs('data',d.logs.data);
-  renderLogs('strategy',d.logs.strategy);
-  renderLogs('risk',d.logs.risk);
-  renderLogs('execution',d.logs.execution);
-  renderLogs('brain',d.logs.brain);
-  renderLogs('system',d.logs.system);
+  const runSafe = (name, fn) => {
+    try {
+      console.log('[Render] calling', name);
+      fn();
+      console.log('[Render]', name, 'OK');
+    } catch(ex) {
+      console.error('[Render]', name, 'THREW:', ex);
+    }
+  };
+  runSafe('renderTicker', () => renderTicker(d.market));
+  runSafe('renderBalance', () => renderBalance(d.balance));
+  runSafe('renderPnl', () => renderPnl(d.balance));
+  runSafe('renderStats', () => renderStats(d.performance));
+  runSafe('renderPositions', () => renderPositions(d.positions));
+  runSafe('renderRisk', () => renderRisk(d.risk));
+  runSafe('renderCapital', () => renderCapital(d.capital));
+  runSafe('renderAI', () => renderAI(d.ai));
+  runSafe('renderConfidence', () => renderConfidence(d));
+  runSafe('renderVotes', () => renderVotes(d));
+  runSafe('renderExecution', () => renderExecution(d.execution));
+  runSafe('renderTradeHistory', () => renderTradeHistory(d));
+  runSafe('renderAdvanced', () => renderAdvanced(d.advancedAnalysis));
+  runSafe('renderSystem', () => renderSystem(d.system));
+  runSafe('renderPerf', () => renderPerf(d.strategyPerformances));
+  runSafe('renderNews', () => renderNews(d.news));
+  runSafe('renderScaler', () => renderScaler(d.scaler));
+  runSafe('renderJournal', () => renderJournal(d.journal));
+  runSafe('renderPerfAnalytics', () => renderPerfAnalytics(d.performanceAnalytics));
+  runSafe('renderScanner', () => renderScanner(d));
+  runSafe('renderPortfolio', () => renderPortfolio(d));
+  runSafe('renderLogs(data)', () => renderLogs('data',d.logs.data));
+  runSafe('renderLogs(strategy)', () => renderLogs('strategy',d.logs.strategy));
+  runSafe('renderLogs(risk)', () => renderLogs('risk',d.logs.risk));
+  runSafe('renderLogs(execution)', () => renderLogs('execution',d.logs.execution));
+  runSafe('renderLogs(brain)', () => renderLogs('brain',d.logs.brain));
+  runSafe('renderLogs(system)', () => renderLogs('system',d.logs.system));
 }
 
 let prevPrice = 0;
