@@ -339,6 +339,12 @@ async function main() {
   // replay above so the persisted values take precedence.
   engine.restoreLearningState();
 
+  // Seed the dashboard with restored history & strategy performances so the
+  // frontend panels populate immediately instead of waiting for the first
+  // poll cycle.
+  dashboard.setTradeResults(engine.getTradeResults());
+  dashboard.setStrategyPerformances(engine.getStrategyPerformances());
+
   interface MarketContext {
     confidence: number;
     indicators: Record<string, number | null>;
@@ -1130,6 +1136,14 @@ async function main() {
         });
 
         if (fillReport.status === 'filled' || fillReport.status === 'partial') {
+          dashboard.recordExecutionFill(
+            riskResult.approvedSignal.type,
+            fillReport.filledAmount,
+            symbol,
+            'filled',
+            lastTradeTimestamp,
+          );
+
           const tradeRecord: TradeRecord = {
             symbol,
             side: riskResult.approvedSignal.type as 'BUY' | 'SELL',
@@ -1186,6 +1200,13 @@ async function main() {
             voteResult.signal?.confidence ?? 0,
           );
         } else {
+          dashboard.recordExecutionError(
+            riskResult.approvedSignal.type,
+            riskResult.approvedSignal.positionSize,
+            symbol,
+            fillReport.error || fillReport.status,
+            lastTradeTimestamp,
+          );
           logger.error('>>> LIVE TRACE: ORDER NOT FILLED', {
             coin: symbol,
             status: fillReport.status,

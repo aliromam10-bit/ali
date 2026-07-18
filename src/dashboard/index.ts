@@ -341,6 +341,18 @@ export class DashboardServer {
     if (this.recentSignals.length > 50) this.recentSignals = this.recentSignals.slice(0, 50);
     this.executionPanel.lastSignal = `${signal.type} ${signal.symbol} @ ${signal.confidence.toFixed(2)}`;
   }
+
+  recordExecutionFill(side: string, amount: number, symbol: string, result: string, startTime: number): void {
+    this.executionPanel.lastOrder = `${side} ${amount} ${symbol}`;
+    this.executionPanel.executionResult = result;
+    this.executionPanel.executionTime = Date.now() - startTime;
+  }
+
+  recordExecutionError(side: string, amount: number, symbol: string, error: string, startTime: number): void {
+    this.executionPanel.lastOrder = `${side} ${amount} ${symbol}`;
+    this.executionPanel.executionResult = `error: ${error}`;
+    this.executionPanel.executionTime = Date.now() - startTime;
+  }
   pushAuditRecord(record: StrategyAuditRecord): void {
     this.latestAuditRecord = record;
   }
@@ -418,7 +430,7 @@ export class DashboardServer {
     if (!this.marketDataModule) return;
     try {
       const data = await this.marketDataModule.fetchAndSanitize();
-      if (data.candles.length < 30) return;
+      if (data.candles.length < 10) return;
       const analysis = runAdvancedAnalysis(data.candles);
       this.referenceAnalysis = analysis;
 
@@ -851,35 +863,40 @@ export class DashboardServer {
 
   private buildAlphaPulse(): Record<string, unknown> | null {
     if (!this.alphaPulse) return null;
-    const ranked = this.alphaPulse
-      .getRankings()
-      .slice(0, 15)
-      .map((m) => ({
-        name: m.name,
-        version: m.version,
-        status: m.status,
-        compositeScore: m.metrics?.compositeScore ?? 0,
-        sharpe: m.metrics?.sharpe ?? 0,
-        sortino: m.metrics?.sortino ?? 0,
-        calmar: m.metrics?.calmar ?? 0,
-        maxDrawdown: m.metrics?.maxDrawdown ?? 0,
-        winRate: m.metrics?.winRate ?? 0,
-        expectancy: m.metrics?.expectancy ?? 0,
-        trades: m.metrics?.totalTrades ?? 0,
-        lineage: m.lineage,
-      }));
-    const daily = this.alphaPulse.getReport('daily');
-    return {
-      strategyCount: ranked.length,
-      rankings: ranked,
-      regime: daily.regime,
-      summary: daily.summary,
-      activated: daily.activated,
-      disabled: daily.disabled,
-      evolved: daily.evolved,
-      lessonsLearned: daily.lessonsLearned,
-      performanceDelta: daily.performanceDelta,
-    };
+    try {
+      const ranked = this.alphaPulse
+        .getRankings()
+        .slice(0, 15)
+        .map((m) => ({
+          name: m.name,
+          version: m.version,
+          status: m.status,
+          compositeScore: m.metrics?.compositeScore ?? 0,
+          sharpe: m.metrics?.sharpe ?? 0,
+          sortino: m.metrics?.sortino ?? 0,
+          calmar: m.metrics?.calmar ?? 0,
+          maxDrawdown: m.metrics?.maxDrawdown ?? 0,
+          winRate: m.metrics?.winRate ?? 0,
+          expectancy: m.metrics?.expectancy ?? 0,
+          trades: m.metrics?.totalTrades ?? 0,
+          lineage: m.lineage,
+        }));
+      const daily = this.alphaPulse.getReport('daily');
+      return {
+        strategyCount: ranked.length,
+        rankings: ranked,
+        regime: daily.regime,
+        summary: daily.summary,
+        activated: daily.activated,
+        disabled: daily.disabled,
+        evolved: daily.evolved,
+        lessonsLearned: daily.lessonsLearned,
+        performanceDelta: daily.performanceDelta,
+      };
+    } catch (err) {
+      logger.warn('buildAlphaPulse failed', { error: (err as Error).message });
+      return null;
+    }
   }
 
   private collectPayload(): WsPayload {
@@ -1027,7 +1044,16 @@ export class DashboardServer {
             }
           : null,
         performanceAnalytics: this.performanceAnalytics
-          ? this.performanceAnalytics.compute()
+          ? (() => {
+              try {
+                return this.performanceAnalytics.compute();
+              } catch (err) {
+                logger.warn('Performance analytics compute failed', {
+                  error: (err as Error).message,
+                });
+                return null;
+              }
+            })()
           : null,
         scanner: {
           totalSymbols: this.multiSymbolAnalysis.length,
