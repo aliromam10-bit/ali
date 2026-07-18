@@ -320,6 +320,10 @@ async function main() {
   dashboard.setStrategyEngine(engine);
   dashboard.setAlphaPulse(alphaPulse);
   dashboard.setLearningEngine(learningEngine);
+  dashboard.setNewsFilter(newsFilter);
+  dashboard.setPositionScaler(positionScaler);
+  dashboard.setAiTradeJournal(tradeJournal);
+  dashboard.setPerformanceAnalytics(performanceAnalytics);
 
   // Restore recent trade history
   {
@@ -772,9 +776,14 @@ async function main() {
     if (polling || stopped) return;
     polling = true;
     try {
-      if (!rt.isConnected()) {
-        logger.warn('Realtime feed disconnected — skipping trade cycle');
-        return;
+      const wsConnected = rt.isConnected();
+      if (!wsConnected) {
+        // Market analysis (REST candles) does not require the WebSocket, so we
+        // still run the consensus / confidence / advanced-analysis pass to keep
+        // the dashboard's Strategy Votes, Confidence, Risk, Brain and
+        // Performance panels populated. We simply skip order placement and
+        // live-feed-dependent position reconciliation.
+        logger.warn('Realtime feed disconnected — running analysis-only pass (no order execution)');
       }
 
       const tradableSymbols = scanner.getTradableSymbols();
@@ -922,6 +931,18 @@ async function main() {
           }
         }
 
+        // Without a live WebSocket we can still evaluate consensus + confidence
+        // (above) and surface them on the dashboard, but we must NOT place
+        // orders or manage positions whose fills we cannot track.
+        if (!wsConnected) {
+          dashboard.pushSignal(voteResult.signal);
+          logger.info('Analysis-only pass: consensus signal (not executing without live feed)', {
+            coin: symbol,
+            signal: voteResult.signal.type,
+          });
+          continue;
+        }
+
         // Check for close-before-reverse: if we already have a position on this
         // symbol AND the new signal is the opposite side, close the existing
         // position first, then open the new one.
@@ -988,6 +1009,7 @@ async function main() {
 
           riskManager.closePosition(symbol, reversePnl, 'reverse_close');
           tradeGuard.closePosition(symbol);
+          portfolio.recordPnl(reversePnl);
           positionMonitor.forget(symbol);
           positionContributingStrategies.delete(symbol);
           dashboard.setOpenPositions(riskManager.getOpenPositions());

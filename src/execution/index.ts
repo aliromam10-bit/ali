@@ -523,12 +523,16 @@ export class OrderExecutor {
         signalId,
       );
       if (!order || !order.id) {
-        status = 'failed';
-        this.feed.push(
-          'EXECUTION',
-          `❌ Order ${side} ${sym} failed to place (chunk ${i + 1}/${sizes.length})`,
-          sym,
-        );
+        if (totalFilled === 0) {
+          status = 'failed';
+          this.feed.push(
+            'EXECUTION',
+            `❌ Order ${side} ${sym} failed to place (chunk ${i + 1}/${sizes.length})`,
+            sym,
+          );
+        } else {
+          status = 'partial';
+        }
         break;
       }
 
@@ -553,12 +557,14 @@ export class OrderExecutor {
         totalFilled += filledQty;
         totalCost += filledQty * avgPrice;
       } else {
-        status = i < sizes.length - 1 ? 'partial' : 'failed';
-        this.feed.push(
-          'EXECUTION',
-          `❌ Order ${side} ${sym} not filled (chunk ${i + 1}/${sizes.length})`,
-          sym,
-        );
+        status = i < sizes.length - 1 ? 'partial' : totalFilled > 0 ? 'partial' : 'failed';
+        if (totalFilled === 0) {
+          this.feed.push(
+            'EXECUTION',
+            `❌ Order ${side} ${sym} not filled (chunk ${i + 1}/${sizes.length})`,
+            sym,
+          );
+        }
         break;
       }
     }
@@ -567,9 +573,10 @@ export class OrderExecutor {
 
     if (totalFilled > 0) {
       this.guard.markFilled(sym, chunkResults[0]?.orderId);
+      const icon = status === 'filled' ? '✅' : '⚠️';
       this.feed.push(
         'EXECUTION',
-        `✅ Order filled: ${side} ${totalFilled.toFixed(8)} ${sym} at avg $${avgFillPrice.toFixed(2)} (status: ${status})`,
+        `${icon} Order ${status}: ${side} ${totalFilled.toFixed(8)} ${sym} at avg $${avgFillPrice.toFixed(2)}`,
         sym,
       );
       logger.info('ORDER FILLED', {

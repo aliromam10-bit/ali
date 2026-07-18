@@ -20,6 +20,10 @@ import { type BybitEnvConfig } from '../config/env';
 import { type AppSettings, saveSettings as persistSettings } from '../config/settings';
 import { type StrategyPerformance, type TradeResult } from '../strategy/types';
 import { type AlphaPulse } from '../alphapulse/engine';
+import { type NewsFilter } from '../intelligence/news';
+import { type PositionScaler } from '../position/scaler';
+import { type AiTradeJournal } from '../learning/journal';
+import { type PerformanceAnalyticsService } from '../analytics/performance';
 import {
   ema,
   rsi,
@@ -32,6 +36,7 @@ import {
   roc,
   stochastic,
 } from '../strategy/indicators';
+import { runAdvancedAnalysis, type AdvancedAnalysis } from '../analysis';
 
 const POLL_INTERVAL = 1_000;
 const MAX_CANDLES = 200;
@@ -118,6 +123,10 @@ export class DashboardServer {
   private strategyEngine: StrategyEngine | null = null;
   private alphaPulse: AlphaPulse | null = null;
   private learningEngine: import('../learning/engine').LearningEngine | null = null;
+  private newsFilter: NewsFilter | null = null;
+  private positionScaler: PositionScaler | null = null;
+  private aiTradeJournal: AiTradeJournal | null = null;
+  private performanceAnalytics: PerformanceAnalyticsService | null = null;
   private intervalHandle: ReturnType<typeof setInterval> | null = null;
   private balanceRefreshHandle: ReturnType<typeof setInterval> | null = null;
   private lastConnectedAt: string | null = null;
@@ -315,6 +324,18 @@ export class DashboardServer {
   setLearningEngine(learningEngine: import('../learning/engine').LearningEngine): void {
     this.learningEngine = learningEngine;
   }
+  setNewsFilter(newsFilter: NewsFilter): void {
+    this.newsFilter = newsFilter;
+  }
+  setPositionScaler(positionScaler: PositionScaler): void {
+    this.positionScaler = positionScaler;
+  }
+  setAiTradeJournal(aiTradeJournal: AiTradeJournal): void {
+    this.aiTradeJournal = aiTradeJournal;
+  }
+  setPerformanceAnalytics(performanceAnalytics: PerformanceAnalyticsService): void {
+    this.performanceAnalytics = performanceAnalytics;
+  }
   pushSignal(signal: TradeSignal): void {
     this.recentSignals.unshift(signal);
     if (this.recentSignals.length > 50) this.recentSignals = this.recentSignals.slice(0, 50);
@@ -362,6 +383,13 @@ export class DashboardServer {
     confidence: number;
   }> = [];
 
+  /** Rich reference-symbol analysis (Market Profile, Order Flow, Liquidity,
+   *  FVG, Order Blocks, advanced confidence). Computed from REST candles on a
+   *  timer so the dashboard reflects live advanced features immediately,
+   *  independent of the (slow-to-backfill) kline WebSocket. */
+  private referenceAnalysis: AdvancedAnalysis | null = null;
+  private referenceAnalysisHandle: ReturnType<typeof setInterval> | null = null;
+
   setMultiSymbolAnalysis(
     analysis: Array<{
       symbol: string;
@@ -372,6 +400,74 @@ export class DashboardServer {
     }>,
   ): void {
     this.multiSymbolAnalysis = analysis;
+  }
+
+  setReferenceAnalysis(analysis: AdvancedAnalysis): void {
+    this.referenceAnalysis = analysis;
+  }
+
+  /**
+   * Pulls fresh reference-symbol candles over REST, runs the full advanced
+   * analysis pipeline (Market Profile, Order Flow, Liquidity, FVG, Order
+   * Blocks) and mirrors the result into the AI + Risk panels. REST candles are
+   * available instantly (unlike the kline WebSocket which only streams the
+   * live candle), so the advanced panels populate on first tick instead of
+   * waiting 30+ minutes for 1m klines to accumulate.
+   */
+  private async refreshReferenceAnalysis(): Promise<void> {
+    if (!this.marketDataModule) return;
+    try {
+      const data = await this.marketDataModule.fetchAndSanitize();
+      if (data.candles.length < 30) return;
+      const analysis = runAdvancedAnalysis(data.candles);
+      this.referenceAnalysis = analysis;
+
+      // Mirror the rich analysis into the AI + Risk panels so they never sit
+      // empty waiting on the kline WebSocket.
+      this.cachedIndicators = {
+        ...this.cachedIndicators,
+        trend:
+          analysis.trendDirection === 'bullish'
+            ? 'bullish'
+            : analysis.trendDirection === 'bearish'
+              ? 'bearish'
+              : 'neutral',
+        momentum: analysis.momentum,
+        rsi: analysis.rsi,
+        macd: analysis.macd,
+        adx: analysis.adx,
+        atr: analysis.atr,
+        vwap: analysis.vwap,
+        upperBB: analysis.bollingerBands.upper,
+        lowerBB: analysis.bollingerBands.lower,
+        middleBB: analysis.bollingerBands.middle,
+        support: analysis.support,
+        resistance: analysis.resistance,
+        marketStructure: analysis.marketRegime,
+        orderFlow: analysis.orderFlow
+          ? analysis.orderFlow.diverging
+            ? 'diverging'
+            : analysis.orderFlow.cvdTrend > 0
+              ? 'buying pressure'
+              : analysis.orderFlow.cvdTrend < 0
+                ? 'selling pressure'
+                : 'neutral'
+          : 'neutral',
+      };
+      this.riskPanel = {
+        riskScore: analysis.adx !== null ? Math.min(analysis.adx / 100, 1) * 100 : 50,
+        confidence: analysis.confidence,
+        expectedRR: 2,
+        maxDrawdown: +(analysis.volatility * 100).toFixed(2),
+        volatility: +(analysis.volatility * 100).toFixed(2),
+        recommendedPositionSize:
+          this.balance.totalEquity > 0
+            ? +((this.balance.totalEquity * 0.01) / (analysis.atr || 100)).toFixed(6)
+            : 0,
+      };
+    } catch (err) {
+      logger.warn('refreshReferenceAnalysis failed', { error: (err as Error).message });
+    }
   }
 
   start(maxPort = this.port + 100): Promise<number> {
@@ -410,6 +506,13 @@ export class DashboardServer {
           this.setupRealtime();
           this.intervalHandle = setInterval(() => this.broadcast(), POLL_INTERVAL);
           this.startBalanceRefresh();
+          // Immediately compute the reference-symbol advanced analysis so the
+          // AI / Risk / Market-Profile panels show live data on first render.
+          void this.refreshReferenceAnalysis();
+          this.referenceAnalysisHandle = setInterval(
+            () => void this.refreshReferenceAnalysis(),
+            15_000,
+          );
           resolve(this.port);
         });
       };
@@ -436,17 +539,16 @@ export class DashboardServer {
       if (this.balanceFetching) return;
       this.balanceFetching = true;
       try {
-        const bal = await this.connector.fetchBalance();
-        const acct = (bal.info as any)?.result?.list?.[0];
-        if (acct) {
+        const parsed = await this.riskManager.getBalance();
+        if (parsed) {
           this.balance = {
-            totalEquity: Number(acct.totalEquity) || 0,
-            walletBalance: Number(acct.totalWalletBalance) || 0,
-            marginBalance: Number(acct.totalMarginBalance) || 0,
-            availableBalance: Number(acct.totalAvailableBalance) || 0,
-            usedMargin: Number(acct.totalUsedMargin) || 0,
-            unrealizedPnl: Number(acct.unrealisedPnl || acct.unrealizedPnl) || 0,
-            realizedPnl: Number(acct.cumulativeRealisedPnl || acct.cumRealisedPnl) || 0,
+            totalEquity: parsed.totalEquity,
+            walletBalance: parsed.walletBalance,
+            marginBalance: parsed.totalEquity,
+            availableBalance: parsed.availableBalance,
+            usedMargin: parsed.totalEquity - parsed.availableBalance,
+            unrealizedPnl: 0,
+            realizedPnl: 0,
           };
         }
       } catch {
@@ -460,6 +562,7 @@ export class DashboardServer {
   stop(): void {
     if (this.intervalHandle) clearInterval(this.intervalHandle);
     if (this.balanceRefreshHandle) clearInterval(this.balanceRefreshHandle);
+    if (this.referenceAnalysisHandle) clearInterval(this.referenceAnalysisHandle);
     this.realtime.disconnect();
     this.wss.close();
     this.server.close();
@@ -898,6 +1001,34 @@ export class DashboardServer {
             }
           : null,
         multiSymbolAnalysis: this.multiSymbolAnalysis.slice(0, 50),
+        advancedAnalysis: this.referenceAnalysis,
+        news: this.newsFilter
+          ? {
+              blocked: this.newsFilter.shouldBlock().blocked,
+              upcoming: this.newsFilter.upcoming(336).slice(0, 20),
+            }
+          : null,
+        scaler: this.positionScaler
+          ? (() => {
+              const scaler = this.positionScaler;
+              return {
+                open: this.riskManager.getOpenPositions().map((p) => ({
+                  symbol: p.symbol,
+                  scaleIns: scaler.getScaleInCount(p.symbol),
+                })),
+              };
+            })()
+          : null,
+        journal: this.aiTradeJournal
+          ? {
+              entries: this.aiTradeJournal.getEntries().slice(-10).reverse(),
+              featureStats: this.aiTradeJournal.featureStats().slice(0, 10),
+              stats: this.aiTradeJournal.getStats(),
+            }
+          : null,
+        performanceAnalytics: this.performanceAnalytics
+          ? this.performanceAnalytics.compute()
+          : null,
         scanner: {
           totalSymbols: this.multiSymbolAnalysis.length,
           topOpportunities: this.multiSymbolAnalysis

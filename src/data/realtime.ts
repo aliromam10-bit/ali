@@ -126,7 +126,10 @@ export class BybitRealtime {
   }
 
   getLatestTicker(symbol: string): RealtimeTicker | undefined {
-    return this.lastTicker.get(symbol);
+    const t = this.lastTicker.get(symbol);
+    if (t) return t;
+    const bare = symbol.replace('/', '').replace(/:.*$/, '');
+    return this.lastTicker.get(bare) ?? this.lastTicker.get(bare.toUpperCase());
   }
 
   isConnected(): boolean {

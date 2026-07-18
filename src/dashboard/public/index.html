@@ -1006,6 +1006,54 @@ body{
       <div class="card-body compact" id="tradeHistoryPanel" style="max-height:300px;overflow-y:auto"></div>
     </div>
 
+    <!-- ADVANCED MARKET STRUCTURE (SMC) -->
+    <div class="grid-3" style="margin-bottom:8px">
+      <div class="card">
+        <div class="card-header">📐 Market Profile</div>
+        <div class="card-body compact" id="marketProfilePanel"></div>
+      </div>
+      <div class="card">
+        <div class="card-header">🌊 Order Flow</div>
+        <div class="card-body compact" id="orderFlowPanel"></div>
+      </div>
+      <div class="card">
+        <div class="card-header">💧 Liquidity Map</div>
+        <div class="card-body compact" id="liquidityPanel"></div>
+      </div>
+      <div class="card">
+        <div class="card-header">⚡ Fair Value Gaps</div>
+        <div class="card-body compact" id="fvgPanel"></div>
+      </div>
+      <div class="card">
+        <div class="card-header">🧱 Order Blocks</div>
+        <div class="card-body compact" id="orderBlocksPanel"></div>
+      </div>
+      <div class="card">
+        <div class="card-header">🧠 Advanced Confidence</div>
+        <div class="card-body compact" id="advConfidencePanel"></div>
+      </div>
+    </div>
+
+    <!-- NEWS / SCALER / JOURNAL / PERFORMANCE ANALYTICS -->
+    <div class="grid-4" style="margin-bottom:8px">
+      <div class="card">
+        <div class="card-header">📰 News Filter</div>
+        <div class="card-body compact" id="newsPanel" style="max-height:200px;overflow-y:auto"></div>
+      </div>
+      <div class="card">
+        <div class="card-header">📏 Position Scaler</div>
+        <div class="card-body compact" id="scalerPanel"></div>
+      </div>
+      <div class="card">
+        <div class="card-header">📓 AI Journal</div>
+        <div class="card-body compact" id="journalPanel" style="max-height:200px;overflow-y:auto"></div>
+      </div>
+      <div class="card">
+        <div class="card-header">📈 Performance Analytics</div>
+        <div class="card-body compact" id="perfAnalyticsPanel"></div>
+      </div>
+    </div>
+
     <!-- STRATEGY PERFORMANCE -->
     <div class="card" style="margin-bottom:8px">
       <div class="card-header">📊 Strategy Performance <span id="perfCount" style="font-weight:400;color:var(--text-muted)"></span></div>
@@ -1105,8 +1153,13 @@ function render(){
   renderVotes(d);
   renderExecution(d.execution);
   renderTradeHistory(d);
+  renderAdvanced(d.advancedAnalysis);
   renderSystem(d.system);
   renderPerf(d.strategyPerformances);
+  renderNews(d.news);
+  renderScaler(d.scaler);
+  renderJournal(d.journal);
+  renderPerfAnalytics(d.performanceAnalytics);
   renderScanner(d);
   renderPortfolio(d);
   renderLogs('data',d.logs.data);
@@ -1408,6 +1461,140 @@ function renderTradeHistory(d){
   }
   if(!html) html = '<div style="text-align:center;color:var(--text-muted);padding:12px 0">No trades yet</div>';
   el.innerHTML = html;
+}
+
+function renderAdvanced(a){
+  const dash = (v) => (v === null || v === undefined ? '—' : (typeof v === 'number' ? fmt(v) : v));
+  if(!a){
+    ['marketProfilePanel','orderFlowPanel','liquidityPanel','fvgPanel','orderBlocksPanel','advConfidencePanel'].forEach(id => {
+      document.getElementById(id).innerHTML = '<div style="text-align:center;color:var(--text-muted);padding:8px 0">Analyzing...</div>';
+    });
+    return;
+  }
+  document.getElementById('marketProfilePanel').innerHTML = `
+    <div class="stat-row"><span class="stat-label">POC</span><span class="stat-value">$${dash(a.marketProfile?.pocPrice)}</span></div>
+    <div class="stat-row"><span class="stat-label">VAH</span><span class="stat-value red">$${dash(a.marketProfile?.vah)}</span></div>
+    <div class="stat-row"><span class="stat-label">VAL</span><span class="stat-value green">$${dash(a.marketProfile?.val)}</span></div>
+    <div class="stat-row"><span class="stat-label">Value Area</span><span class="stat-value">${a.marketProfile ? (a.marketProfile.valueAreaFraction*100).toFixed(0)+'%' : '—'}</span></div>
+    <div class="stat-row"><span class="stat-label">Total Vol</span><span class="stat-value">${a.marketProfile ? dash(a.marketProfile.totalVolume) : '—'}</span></div>
+  `;
+  const of = a.orderFlow || {};
+  document.getElementById('orderFlowPanel').innerHTML = `
+    <div class="stat-row"><span class="stat-label">CVD</span><span class="stat-value ${of.cvd > 0 ? 'green' : of.cvd < 0 ? 'red' : ''}">${dash(of.cvd)}</span></div>
+    <div class="stat-row"><span class="stat-label">Net Delta</span><span class="stat-value ${of.netDelta > 0 ? 'green' : of.netDelta < 0 ? 'red' : ''}">${dash(of.netDelta)}</span></div>
+    <div class="stat-row"><span class="stat-label">CVD Trend</span><span class="stat-value">${dash(of.cvdTrend)}</span></div>
+    <div class="stat-row"><span class="stat-label">Imbalance</span><span class="stat-value">${dash(of.imbalance)}</span></div>
+    <div class="stat-row"><span class="stat-label">Diverging</span><span class="stat-value ${of.diverging ? 'red' : 'green'}">${of.diverging ? 'YES' : 'no'}</span></div>
+  `;
+  const liq = a.liquidity || {};
+  const sup = (liq.supports || []).slice(-3).reverse().map(s => `$${fmt(s)}`).join(', ') || '—';
+  const res = (liq.resistances || []).slice(-3).reverse().map(s => `$${fmt(s)}`).join(', ') || '—';
+  const liqBias = liq.bias > 0 ? 'bullish' : liq.bias < 0 ? 'bearish' : 'neutral';
+  document.getElementById('liquidityPanel').innerHTML = `
+    <div class="stat-row"><span class="stat-label">Support</span><span class="stat-value green">${sup}</span></div>
+    <div class="stat-row"><span class="stat-label">Resistance</span><span class="stat-value red">${res}</span></div>
+    <div class="stat-row"><span class="stat-label">Stop-Hunt</span><span class="stat-value ${liq.stopHunt ? 'red' : 'green'}">${liq.stopHunt ? 'DETECTED' : 'no'}</span></div>
+    <div class="stat-row"><span class="stat-label">Bias</span><span class="stat-value" style="color:${liq.bias>0?'var(--accent-green)':liq.bias<0?'var(--accent-red)':'var(--text-muted)'}">${liqBias}</span></div>
+  `;
+  document.getElementById('fvgPanel').innerHTML = `
+    <div class="stat-row"><span class="stat-label">Bullish</span><span class="stat-value green">${a.fvg.bullish}</span></div>
+    <div class="stat-row"><span class="stat-label">Bearish</span><span class="stat-value red">${a.fvg.bearish}</span></div>
+    <div class="stat-row"><span class="stat-label">Unmitigated</span><span class="stat-value yellow">${a.fvg.unmitigated}</span></div>
+    <div class="stat-row"><span class="stat-label">Top Bull Gap</span><span class="stat-value green">$${dash(a.fvg.topBullGap)}</span></div>
+    <div class="stat-row"><span class="stat-label">Top Bear Gap</span><span class="stat-value red">$${dash(a.fvg.topBearGap)}</span></div>
+  `;
+  const obs = (a.orderBlocks || []).slice(0,3);
+  document.getElementById('orderBlocksPanel').innerHTML = obs.length ? obs.map(b => `
+    <div class="stat-row"><span class="stat-label" style="color:${b.direction==='bull'?'var(--accent-green)':'var(--accent-red)'}">${b.direction.toUpperCase()}</span><span class="stat-value">$${fmt(b.level)}</span><span style="font-size:10px;color:var(--text-muted)">score ${b.score.toFixed(0)}</span></div>
+  `).join('') : '<div style="text-align:center;color:var(--text-muted);padding:8px 0">No order blocks</div>';
+  document.getElementById('advConfidencePanel').innerHTML = `
+    <div class="stat-row"><span class="stat-label">Confidence</span><span class="stat-value">${(a.confidence*100).toFixed(0)}%</span></div>
+    <div class="stat-row"><span class="stat-label">Regime</span><span class="stat-value" style="color:var(--accent-cyan)">${a.marketRegime}</span></div>
+    <div class="stat-row"><span class="stat-label">Trend</span><span class="stat-value">${a.trendDirection}</span></div>
+    <div class="stat-row"><span class="stat-label">SuperTrend</span><span class="stat-value ${a.superTrend.trend==='up'?'green':a.superTrend.trend==='down'?'red':''}">${a.superTrend.trend}</span></div>
+    <div class="stat-row"><span class="stat-label">Ichimoku</span><span class="stat-value">${a.ichimoku.cloudBullish ? 'bullish' : 'bearish'}</span></div>
+  `;
+}
+
+function renderNews(news){
+  const el = document.getElementById('newsPanel');
+  if(!news){
+    el.innerHTML = '<div style="text-align:center;color:var(--text-muted);padding:8px 0">News filter inactive</div>';
+    return;
+  }
+  if(news.blocked){
+    el.innerHTML = '<div style="color:var(--accent-red);font-size:11px;margin-bottom:4px">⛔ Trading blocked by news window</div>';
+  }
+  if(!news.upcoming.length){
+    el.innerHTML += '<div style="text-align:center;color:var(--text-muted);padding:8px 0">No upcoming events</div>';
+    return;
+  }
+  el.innerHTML += news.upcoming.map(e => `
+    <div class="th-item">
+      <span class="side ${e.impact === 'high' ? 'SELL' : 'BUY'}" style="font-size:10px">${e.impact.toUpperCase()}</span>
+      <span style="color:var(--text-secondary);font-size:10px">${e.title}</span>
+      <span class="time">${new Date(e.time).toLocaleString()}</span>
+    </div>
+  `).join('');
+}
+
+function renderScaler(s){
+  const el = document.getElementById('scalerPanel');
+  if(!s){
+    el.innerHTML = '<div style="text-align:center;color:var(--text-muted);padding:8px 0">Scaler inactive</div>';
+    return;
+  }
+  if(!s.open.length){
+    el.innerHTML = '<div style="text-align:center;color:var(--text-muted);padding:8px 0">No open positions to scale</div>';
+    return;
+  }
+  el.innerHTML = s.open.map(p => `
+    <div class="stat-row">
+      <span class="stat-label">${p.symbol.replace('/USDT:USDT','')}</span>
+      <span class="stat-value">${p.scaleIns}/2 scale-ins</span>
+    </div>
+  `).join('');
+}
+
+function renderJournal(j){
+  const el = document.getElementById('journalPanel');
+  if(!j){
+    el.innerHTML = '<div style="text-align:center;color:var(--text-muted);padding:8px 0">Journal inactive</div>';
+    return;
+  }
+  let html = '';
+  if(j.stats){
+    html += `<div class="stat-row"><span class="stat-label">Win Rate</span><span class="stat-value green">${(j.stats.winRate*100).toFixed(0)}%</span></div>`;
+    html += `<div class="stat-row"><span class="stat-label">Trades Logged</span><span class="stat-value">${j.stats.total}</span></div>`;
+  }
+  if(j.featureStats && j.featureStats.length){
+    html += '<div style="font-size:9px;color:var(--text-muted);margin-top:4px;text-transform:uppercase;letter-spacing:0.5px">Learned Edges</div>';
+    html += j.featureStats.slice(0,5).map(s => `
+      <div class="th-item">
+        <span class="side ${s.edge > 0 ? 'BUY' : 'SELL'}">${s.key}=${s.value}</span>
+        <span style="color:var(--text-secondary);font-size:10px">n=${s.trades}</span>
+        <span class="pnl ${s.edge >= 0 ? 'green' : 'red'}">edge ${s.edge.toFixed(2)}</span>
+      </div>
+    `).join('');
+  }
+  if(!html) html = '<div style="text-align:center;color:var(--text-muted);padding:8px 0">No trades logged yet</div>';
+  el.innerHTML = html;
+}
+
+function renderPerfAnalytics(p){
+  const el = document.getElementById('perfAnalyticsPanel');
+  if(!p){
+    el.innerHTML = '<div style="text-align:center;color:var(--text-muted);padding:8px 0">Analytics inactive</div>';
+    return;
+  }
+  el.innerHTML = `
+    <div class="stat-row"><span class="stat-label">Trades</span><span class="stat-value">${p.totalTrades}</span></div>
+    <div class="stat-row"><span class="stat-label">Win Rate</span><span class="stat-value green">${(p.winRate*100).toFixed(1)}%</span></div>
+    <div class="stat-row"><span class="stat-label">Profit Factor</span><span class="stat-value">${isFinite(p.profitFactor) ? p.profitFactor.toFixed(2) : '∞'}</span></div>
+    <div class="stat-row"><span class="stat-label">Sharpe</span><span class="stat-value cyan">${p.sharpe.toFixed(2)}</span></div>
+    <div class="stat-row"><span class="stat-label">Max DD</span><span class="stat-value red">${(p.maxDrawdown*100).toFixed(1)}%</span></div>
+    <div class="stat-row"><span class="stat-label">Total PnL</span><span class="stat-value ${p.totalPnl >= 0 ? 'green' : 'red'}">${p.totalPnl >= 0 ? '+' : ''}$${fmt2(p.totalPnl)}</span></div>
+  `;
 }
 
 function renderPerf(perf){
