@@ -15,6 +15,7 @@ export interface AppConfig {
     botToken: string;
     chatId: string;
   };
+  watchlistSymbols: string[];
 }
 
 export const MAX_LEVERAGE = 5;
@@ -28,6 +29,12 @@ export function loadConfig(): AppConfig {
     MAX_LEVERAGE,
     Math.max(1, Number.isFinite(rawLeverage) ? rawLeverage : 5),
   );
+  const rawWatchlist = process.env.WATCHLIST_SYMBOLS ?? '';
+  const watchlistSymbols = rawWatchlist
+    .split(',')
+    .map((s) => s.trim().toUpperCase())
+    .filter((s) => s.length > 0);
+
   return {
     bybit: {
       apiKey: process.env.BYBIT_API_KEY ?? '',
@@ -40,5 +47,6 @@ export function loadConfig(): AppConfig {
       botToken: process.env.TELEGRAM_BOT_TOKEN ?? '',
       chatId: process.env.TELEGRAM_CHAT_ID ?? '',
     },
+    watchlistSymbols,
   };
 }

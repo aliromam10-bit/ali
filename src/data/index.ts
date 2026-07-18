@@ -52,11 +52,18 @@ export class MarketDataModule {
   private recentTrades: RawTrade[] = [];
   private candles: RawCandle[] = [];
   private feed: ReasoningFeed;
+  private manipulationEnabled: boolean;
 
-  constructor(symbol: string, connector: BybitConnector, tradingConfig: TradingConfig) {
+  constructor(
+    symbol: string,
+    connector: BybitConnector,
+    tradingConfig: TradingConfig,
+    manipulationEnabled: boolean = true,
+  ) {
     this.symbol = symbol;
     this.connector = connector;
     this.tradingConfig = tradingConfig;
+    this.manipulationEnabled = manipulationEnabled;
     this.feed = ReasoningFeed.getInstance();
   }
 
@@ -78,7 +85,14 @@ export class MarketDataModule {
     const candles: RawCandle[] = ((ccxtCandles as number[][]) ?? []).map(toRawCandle);
 
     this.updateHistory(orderBook, trades, candles);
-    const manipulationReport = await this.runManipulationChecks();
+    const manipulationReport = this.manipulationEnabled
+      ? await this.runManipulationChecks()
+      : {
+          flags: [],
+          confidenceScores: [],
+          combinedRiskScore: 0,
+          pass: true,
+        };
 
     const lastCandle = this.candles[this.candles.length - 1];
     if (lastCandle) {

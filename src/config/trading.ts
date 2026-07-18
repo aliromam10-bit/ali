@@ -39,6 +39,7 @@ export interface TradingConfig {
     /** Minimum number of timeframes that must agree for a signal (1..4). */
     minAgreement: number;
   };
+  manipulationEnabled: boolean;
   manipulation: {
     spoofingThreshold: number;
     washTradeThreshold: number;
@@ -71,7 +72,7 @@ export const defaultTradingConfig: TradingConfig = {
     { name: 'confirmation_engine', weight: 3.0 },
   ],
   consensusThreshold: 0.6,
-  manipulationSafetyThreshold: 200,
+  manipulationSafetyThreshold: 250,
   demo: true,
   demoTrainingTradeTimeoutMs: 1_800_000,
   demoTrainingTradeSize: 0.001,
@@ -85,11 +86,12 @@ export const defaultTradingConfig: TradingConfig = {
     shortTimeframe: '5m',
     minAgreement: 3,
   },
+  manipulationEnabled: true,
   manipulation: {
-    spoofingThreshold: 5,
-    washTradeThreshold: 4,
+    spoofingThreshold: 10,
+    washTradeThreshold: 6,
     volumeSpikeMultiplier: 3,
-    lowLiquidityDepthThreshold: 2,
+    lowLiquidityDepthThreshold: 1,
     maxSpreadPercent: 0.1,
     pumpDumpVolumeMultiplier: 5,
     pumpDumpPricePercent: 0.03,

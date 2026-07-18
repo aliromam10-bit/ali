@@ -41,10 +41,16 @@ export class MarketScanner {
   private scanCallbacks: Array<(symbols: MarketInfo[]) => void> = [];
   private lastRefresh = 0;
   private feed: ReasoningFeed;
+  private watchlistSymbols: string[];
 
-  constructor(connector: BybitConnector, config: ScannerConfig = defaultScannerConfig) {
+  constructor(
+    connector: BybitConnector,
+    config: ScannerConfig = defaultScannerConfig,
+    watchlistSymbols: string[] = [],
+  ) {
     this.connector = connector;
     this.config = config;
+    this.watchlistSymbols = watchlistSymbols.map((s) => s.toUpperCase());
     this.feed = ReasoningFeed.getInstance();
   }
 
@@ -127,12 +133,24 @@ export class MarketScanner {
           m.quoteAsset === 'USDT',
       );
 
+      // Restrict to user-configured watchlist when provided
+      if (this.watchlistSymbols.length > 0) {
+        const watchlistSet = new Set(this.watchlistSymbols);
+        this.tradableSymbols = this.tradableSymbols.filter((m) => watchlistSet.has(m.symbol));
+        if (this.tradableSymbols.length === 0) {
+          logger.warn('MarketScanner: watchlist set but no symbols matched exchange markets', {
+            watchlist: this.watchlistSymbols,
+          });
+        }
+      }
+
       this.tradableSymbols.sort((a, b) => b.volume24h - a.volume24h);
 
       this.lastRefresh = now;
       logger.info('MarketScanner: markets refreshed', {
         total: this.allSymbols.length,
         tradable: this.tradableSymbols.length,
+        watchlistActive: this.watchlistSymbols.length > 0,
       });
       this.feed.push(
         'SYSTEM',

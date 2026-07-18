@@ -120,7 +120,7 @@ async function main() {
   const connector = new BybitConnector(config);
 
   // --- Market Scanner: discovers all tradable USDT Perpetual Futures ----------
-  const scanner = new MarketScanner(connector);
+  const scanner = new MarketScanner(connector, undefined, config.watchlistSymbols);
   const marketIntelligence = new MarketIntelligence();
   const healthCheck = new HealthCheck();
   const tradeGuard = new TradeGuard();
@@ -406,13 +406,18 @@ async function main() {
   function getOrCreateDataModule(symbol: string): MarketDataModule {
     let dm = symbolDataModules.get(symbol);
     if (!dm) {
-      dm = new MarketDataModule(symbol, connector, tradingConfig);
+      dm = new MarketDataModule(symbol, connector, tradingConfig, tradingConfig.manipulationEnabled);
       symbolDataModules.set(symbol, dm);
     }
     return dm;
   }
   // Reference symbol data module for dashboard display
-  const referenceDataModule = new MarketDataModule(referenceSymbol, connector, tradingConfig);
+  const referenceDataModule = new MarketDataModule(
+    referenceSymbol,
+    connector,
+    tradingConfig,
+    tradingConfig.manipulationEnabled,
+  );
   dashboard.setMarketDataModule(referenceDataModule);
 
   /** Normalizes a symbol from various WS formats to the canonical form (e.g. BTC/USDT:USDT). */
