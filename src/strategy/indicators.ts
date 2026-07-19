@@ -77,10 +77,12 @@ export function trueRange(high: number, low: number, prevClose: number): number 
 }
 
 export function adx(high: number[], low: number[], close: number[], period = 14): number[] {
+  const len = Math.min(high.length, low.length, close.length);
+  if (len < 2) return [];
   const tr: number[] = [];
   const plusDM: number[] = [];
   const minusDM: number[] = [];
-  for (let i = 1; i < close.length; i++) {
+  for (let i = 1; i < len; i++) {
     tr.push(trueRange(high[i], low[i], close[i - 1]));
     const upMove = high[i] - high[i - 1];
     const downMove = low[i - 1] - low[i];
@@ -117,8 +119,10 @@ export function stochastic(
   smoothK = 3,
   smoothD = 3,
 ): { k: number[]; d: number[] } {
+  const len = Math.min(high.length, low.length, close.length);
+  if (len < period + 1) return { k: [], d: [] };
   const rawK: number[] = [];
-  for (let i = period - 1; i < close.length; i++) {
+  for (let i = period - 1; i < len; i++) {
     let hh = -Infinity,
       ll = Infinity;
     for (let j = i - period + 1; j <= i; j++) {
@@ -163,9 +167,10 @@ export function atr(high: number[], low: number[], close: number[], period = 14)
 }
 
 export function obv(close: number[], volume: number[]): number[] {
-  if (close.length === 0) return [];
+  const len = Math.min(close.length, volume.length);
+  if (len === 0) return [];
   const result: number[] = [volume[0] ?? 0];
-  for (let i = 1; i < close.length; i++) {
+  for (let i = 1; i < len; i++) {
     const vol = volume[i] ?? 0;
     if (close[i] > close[i - 1]) result.push(result[i - 1] + vol);
     else if (close[i] < close[i - 1]) result.push(result[i - 1] - vol);

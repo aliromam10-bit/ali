@@ -36,7 +36,7 @@ export class OrderExecutor {
     symbol: string,
     side: 'BUY' | 'SELL',
     amount: number,
-    options?: { allowClose?: boolean },
+    options?: { allowClose?: boolean; stopLoss?: number; takeProfit?: number },
   ): Promise<{ success: boolean; orderId?: string; error?: string }> {
     if (!amount || amount <= 0) {
       return { success: false, error: 'invalid amount' };
@@ -115,6 +115,18 @@ export class OrderExecutor {
           `⚡ Manual trade opened: ${side} ${amount} ${symbol} (market) — order ${order.id ?? 'n/a'}`,
           symbol,
         );
+        if (options?.stopLoss !== undefined && options?.takeProfit !== undefined) {
+          const protectiveResult = await this.placeProtectiveOrders(
+            { symbol, type: side, stopLoss: options.stopLoss, takeProfit: options.takeProfit } as any,
+            amount,
+          );
+          if (!protectiveResult.slPlaced || !protectiveResult.tpPlaced) {
+            logger.warn('Manual order placed but protective orders failed', {
+              symbol, side, error: protectiveResult.error,
+            });
+          }
+        }
+
         logger.info('ORDER FILLED', {
           timestamp: now(),
           symbol,

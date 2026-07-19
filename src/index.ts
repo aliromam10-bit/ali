@@ -31,7 +31,7 @@ import { VolatilityContractionStrategy } from './strategy/volatility-contraction
 import { ObvConfirmationStrategy } from './strategy/obv-confirmation';
 import { VolumeBreakoutStrategy } from './strategy/volume-breakout';
 import { MultiTimeframeConfirmationStrategy } from './strategy/multi-timeframe';
-import { MultiTimeframeConfirmationStrategy as MultiTimeframeV2Strategy } from './strategy/multi-timeframe-v2';
+import { MultiTimeframeV2Strategy } from './strategy/multi-timeframe-v2';
 import { ConfirmationStrategy } from './strategy/confirmations';
 import { RiskManager } from './risk';
 import { OrderExecutor } from './execution';
@@ -148,6 +148,7 @@ async function main() {
   let lastWeeklyReport = '';
   const reportInterval = setInterval(
     async () => {
+      if (stopped) return;
       const today = new Date().toISOString().slice(0, 10);
       const weekStart = new Date();
       weekStart.setDate(weekStart.getDate() - weekStart.getDay());

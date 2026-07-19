@@ -21,17 +21,11 @@ import {
   computeAtrStopLoss,
   computeVolatilityStopLoss,
   computeDynamicTakeProfit,
+  computeStopLossPrice,
+  computeTakeProfitPrice,
 } from './exit-strategies';
 
-export function computeStopLossPrice(side: string, entryPrice: number, slPercent: number): number {
-  return side === 'BUY' ? entryPrice * (1 - slPercent) : entryPrice * (1 + slPercent);
-}
-
-export function computeTakeProfitPrice(side: string, entryPrice: number, stopLoss: number): number {
-  const riskDistance = Math.abs(entryPrice - stopLoss) / entryPrice;
-  const tpDistance = riskDistance * 2;
-  return side === 'BUY' ? entryPrice * (1 + tpDistance) : entryPrice * (1 - tpDistance);
-}
+export { computeStopLossPrice, computeTakeProfitPrice } from './exit-strategies';
 
 export function validateTakeProfit(
   side: 'BUY' | 'SELL',

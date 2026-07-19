@@ -26,7 +26,7 @@ export interface TimeframeConfirmation {
  * replaces the weaker 3-timeframe EMA-only heuristic with a tiered, scored
  * confirmation while remaining fully backward compatible (same config keys).
  */
-export class MultiTimeframeConfirmationStrategy implements IStrategy {
+export class MultiTimeframeV2Strategy implements IStrategy {
   readonly name = 'multi_timeframe_v2';
   private readonly connector: BybitConnector;
   private readonly config: TradingConfig;
@@ -41,7 +41,7 @@ export class MultiTimeframeConfirmationStrategy implements IStrategy {
     this.config = config;
   }
 
-  async evaluate(symbol: string, _data: SanitizedData): Promise<TradeSignal | null> {
+  async evaluate(symbol: string, data: SanitizedData): Promise<TradeSignal | null> {
     if (!this.config.multiTimeframe.enabled) return null;
 
     const tf = this.config.multiTimeframe;
@@ -55,14 +55,23 @@ export class MultiTimeframeConfirmationStrategy implements IStrategy {
     let candlesByTf: Map<string, number[][]>;
     try {
       const fresh =
-        this.cache && Date.now() - this.cache.at < MultiTimeframeConfirmationStrategy.CACHE_TTL_MS;
+        this.cache && Date.now() - this.cache.at < MultiTimeframeV2Strategy.CACHE_TTL_MS;
       if (fresh && this.cache) {
         candlesByTf = this.cache.data;
       } else {
+        const dataModuleCandles = data.candles.length > 0
+          ? data.candles.map((c) => [c.timestamp, c.open, c.high, c.low, c.close, c.volume] as number[])
+          : null;
+        const timeframesToFetch = dataModuleCandles
+          ? [tf.shortTimeframe, tf.lowerTimeframe, tf.middleTimeframe]
+          : timeframes;
         const fetched = await Promise.all(
-          timeframes.map((t) => this.connector.fetchOHLCV(symbol, t, 100)),
+          timeframesToFetch.map((t) => this.connector.fetchOHLCV(symbol, t, 100)),
         );
-        candlesByTf = new Map(timeframes.map((t, i) => [t, fetched[i]]));
+        candlesByTf = new Map(timeframesToFetch.map((t, i) => [t, fetched[i]]));
+        if (dataModuleCandles) {
+          candlesByTf.set(tf.ultraShortTimeframe, dataModuleCandles);
+        }
         this.cache = { at: Date.now(), data: candlesByTf };
       }
     } catch {

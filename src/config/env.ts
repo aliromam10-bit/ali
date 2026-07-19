@@ -7,7 +7,7 @@ export interface BybitEnvConfig {
 }
 
 export function getEnvConfig(): BybitEnvConfig {
-  const demo = process.env.USE_DEMO !== 'false';
+  const demo = process.env.USE_DEMO === 'true';
   if (demo) {
     return {
       demo: true,

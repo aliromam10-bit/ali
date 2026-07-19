@@ -91,7 +91,7 @@ export const defaultTradingConfig: TradingConfig = {
     spoofingThreshold: 10,
     washTradeThreshold: 6,
     volumeSpikeMultiplier: 3,
-    lowLiquidityDepthThreshold: 1,
+    lowLiquidityDepthThreshold: 0.1,
     maxSpreadPercent: 0.1,
     pumpDumpVolumeMultiplier: 5,
     pumpDumpPricePercent: 0.03,

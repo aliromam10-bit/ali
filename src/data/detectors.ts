@@ -222,42 +222,42 @@ export function detectSpoofing(ctx: DetectorContext, config: TradingConfig): Man
   if (!mid) return flags;
 
   type LevelWithSide = { price: number; amount: number; side: 'bid' | 'ask' };
-  const allLevels: LevelWithSide[] = [
-    ...latest.bids.map((l) => ({ ...l, side: 'bid' as const })),
-    ...latest.asks.map((l) => ({ ...l, side: 'ask' as const })),
-  ];
 
-  const bidAvg =
-    latest.bids.length > 0 ? latest.bids.reduce((s, l) => s + l.amount, 0) / latest.bids.length : 0;
-  const askAvg =
-    latest.asks.length > 0 ? latest.asks.reduce((s, l) => s + l.amount, 0) / latest.asks.length : 0;
+  function avgAmount(levels: Array<{ price: number; amount: number }>): number {
+    return levels.length > 0 ? levels.reduce((s, l) => s + l.amount, 0) / levels.length : 0;
+  }
 
-  for (const level of allLevels) {
-    const sideAvg = level.side === 'bid' ? bidAvg : askAvg;
-    if (level.amount < sideAvg * config.manipulation.spoofingThreshold) continue;
-    let disappeared = false;
-    for (let i = orderBookHistory.length - 2; i >= 0; i--) {
-      const prev = orderBookHistory[i];
-      const prevLevels = level.side === 'bid' ? prev.bids : prev.asks;
-      const exists = prevLevels.some(
-        (pl) => Math.abs(pl.price - level.price) / level.price < 0.001,
+  const spoofThreshold = config.manipulation.spoofingThreshold;
+
+  for (let snapIdx = orderBookHistory.length - 2; snapIdx >= 0; snapIdx--) {
+    const prev = orderBookHistory[snapIdx];
+    if (!prev) continue;
+
+    const prevLevelsWithSide: LevelWithSide[] = [
+      ...prev.bids.map((l) => ({ ...l, side: 'bid' as const })),
+      ...prev.asks.map((l) => ({ ...l, side: 'ask' as const })),
+    ];
+
+    const prevBidAvg = avgAmount(prev.bids);
+    const prevAskAvg = avgAmount(prev.asks);
+
+    for (const level of prevLevelsWithSide) {
+      const sideAvg = level.side === 'bid' ? prevBidAvg : prevAskAvg;
+      if (level.amount < sideAvg * spoofThreshold) continue;
+
+      const currentLevels = level.side === 'bid' ? latest.bids : latest.asks;
+      const stillExists = currentLevels.some(
+        (cl) => Math.abs(cl.price - level.price) / level.price < 0.001,
       );
-      if (!exists) break;
-      const stillThere = prevLevels.some(
-        (pl) =>
-          Math.abs(pl.price - level.price) / level.price < 0.001 && pl.amount >= level.amount * 0.8,
-      );
-      if (!stillThere) {
-        disappeared = true;
-        break;
-      }
-    }
-    if (disappeared) {
+      if (stillExists) continue;
+
       flags.push(
         makeFlag('spoofing', level.amount > sideAvg * 20 ? 'high' : 'medium', ctx, {
           price: level.price,
           amount: level.amount,
           side: level.side,
+          appearedAt: orderBookHistory[snapIdx]?.timestamp,
+          disappearedAt: latest.timestamp,
         }),
       );
     }
@@ -283,6 +283,7 @@ export function detectWashTrading(ctx: DetectorContext, config: TradingConfig): 
       const side = (t.side || '').toLowerCase();
       if (side === 'buy') buyCount++;
       else if (side === 'sell') sellCount++;
+      else continue;
     }
     const minCount = Math.min(buyCount, sellCount);
     if (minCount < 2) continue;

@@ -1,6 +1,16 @@
 import { atr as computeAtr } from '../strategy/indicators';
 import { clamp } from '../utils';
 
+export function computeStopLossPrice(side: string, entryPrice: number, slPercent: number): number {
+  return side === 'BUY' ? entryPrice * (1 - slPercent) : entryPrice * (1 + slPercent);
+}
+
+export function computeTakeProfitPrice(side: string, entryPrice: number, stopLoss: number): number {
+  const riskDistance = Math.abs(entryPrice - stopLoss) / entryPrice;
+  const tpDistance = riskDistance * 2;
+  return side === 'BUY' ? entryPrice * (1 + tpDistance) : entryPrice * (1 - tpDistance);
+}
+
 /**
  * Dynamic exit logic: stop-loss and take-profit levels that adapt to live
  * volatility (ATR / realized volatility) and trailing behavior. All functions
