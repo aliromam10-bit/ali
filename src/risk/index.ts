@@ -253,25 +253,42 @@ export class RiskManager {
     // Smallest quantity the exchange will accept for this symbol/price.
     const minValidQty = Math.max(minQty, minNotional > 0 ? minNotional / entryPrice : 0);
 
+    // Hard margin cap: the position value in USD can never exceed allocated × leverage.
+    // This is the exchange's margin requirement boundary.
+    const maxSizeByMargin = (allocated * this.config.leverage) / entryPrice;
+
     // Round the risk-based size DOWN to the exchange step, but never let the
     // rounding itself zero out a trade that the exchange would accept. If the
     // step-rounded value collapses to 0 yet a positive quantity is valid,
     // fall back to the minimum valid quantity (rounded UP to the step).
+    // After all rounding, the size is always re-capped at maxSizeByMargin so
+    // the margin check below never fires on an inflated position.
     const steppedDown = roundToStep(rawSize, qtyStep, qtyPrecision);
     let roundedSize = steppedDown;
     let positionSize = 0;
     if (rawSize > 0) {
       if (steppedDown > 0) {
-        positionSize = Math.max(steppedDown, minValidQty);
+        positionSize = Math.min(Math.max(steppedDown, minValidQty), maxSizeByMargin);
       } else if (minValidQty > 0) {
         roundedSize = roundUpToStep(minValidQty, qtyStep, qtyPrecision);
-        positionSize = roundedSize;
+        positionSize = Math.min(roundedSize, maxSizeByMargin);
       } else {
         // No exchange minimum known and step-rounding zeroed it: keep the
         // raw positive size (clamped to precision) so the trade survives.
         roundedSize = +rawSize.toFixed(qtyPrecision);
         positionSize = roundedSize;
       }
+    }
+
+    // Check whether the margin-capped position meets the exchange minimum.
+    // When it does not, the trade is impossible and we reject early rather
+    // than sending an order that the exchange will reject.
+    if (positionSize > 0 && minValidQty > 0 && positionSize < minValidQty) {
+      const reason = `position size ${safeToFixed(positionSize, 8)} below exchange minimum ${safeToFixed(minValidQty, 8)} for ${signal.symbol} — increase allocated capital or reduce leverage`;
+      this.feed.push('RISK', `❌ Risk manager REJECTED — ${reason}`, signal.symbol);
+      logger.info('RISK CHECK', { symbol: signal.symbol, approved: false, reason });
+      logRiskRejection({ reason: 'below_exchange_min', signalType: signal.type, symbol: signal.symbol });
+      return { approved: false, reason };
     }
 
     logger.info('POSITION SIZING', {
