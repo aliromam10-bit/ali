@@ -194,6 +194,7 @@ export class BybitRealtime {
       const errMsg =
         `${err.message || ''} ${err.code ? `(code: ${err.code})` : ''}`.trim() || 'Unknown error';
       logger.error('WebSocket error', { url, error: errMsg });
+      ws.close();
     });
 
     ws.on('close', (code: number, reason: Buffer) => {
@@ -217,6 +218,7 @@ export class BybitRealtime {
       return;
 
     const url = this.useFallback ? this.envConfig.wsFallbackUrl : this.envConfig.publicWsUrl;
+    logger.info('WebSocket doConnect', { url, useFallback: this.useFallback, demo: this.envConfig.demo });
 
     const pingRef = { current: this.wsPingTimer };
     this.ws = this.setupWebSocket(

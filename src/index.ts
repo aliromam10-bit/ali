@@ -11,7 +11,7 @@ import { MarketDataModule } from './data';
 import { type SanitizedData } from './data/types';
 import { type ProtectiveOrderHit } from './data/realtime';
 import { StrategyEngine } from './strategy/engine';
-import { type TradeResult } from './strategy/types';
+import { type TradeResult, type VoteResult } from './strategy/types';
 import {
   rsi as computeRsi,
   atr as computeAtr,
@@ -358,6 +358,12 @@ async function main() {
   const positionContexts = new Map<string, MarketContext>();
   const positionEntryTimes = new Map<string, number>();
   const positionContributingStrategies = new Map<string, string[]>();
+  // Caches the most recent consensus vote per symbol so that, when a position
+  // closes without an entry-time contributing-strategies record (e.g. manual
+  // orders, demo training trades, or positions synced from the exchange), we can
+  // still attribute the outcome to the strategies that would have voted for the
+  // closing direction. Prevents learning from silently dropping real trades.
+  const lastVoteBySymbol = new Map<string, VoteResult>();
 
   function buildMarketContext(data: SanitizedData, confidence: number): MarketContext {
     const candles = data.candles ?? [];
@@ -408,7 +414,12 @@ async function main() {
   function getOrCreateDataModule(symbol: string): MarketDataModule {
     let dm = symbolDataModules.get(symbol);
     if (!dm) {
-      dm = new MarketDataModule(symbol, connector, tradingConfig, tradingConfig.manipulationEnabled);
+      dm = new MarketDataModule(
+        symbol,
+        connector,
+        tradingConfig,
+        tradingConfig.manipulationEnabled,
+      );
       symbolDataModules.set(symbol, dm);
     }
     return dm;
@@ -567,8 +578,24 @@ async function main() {
     positionContexts.delete(symbol);
     const resolvedEntryTime = entryTime ?? positionEntryTimes.get(symbol) ?? 0;
     positionEntryTimes.delete(symbol);
-    const contributingStrategies = positionContributingStrategies.get(symbol) ?? [];
+    const cachedContributors = positionContributingStrategies.get(symbol);
     positionContributingStrategies.delete(symbol);
+
+    // Fallback: if no entry-time contributors were recorded (manual order, demo
+    // training trade, exchange-synced position, or any gap), attribute the trade
+    // to the strategies that voted for its closing direction in the most recent
+    // consensus pass. This keeps every real outcome attached to real strategies
+    // so the learning engine actually learns from wins/losses.
+    let contributingStrategies: string[] = cachedContributors ?? [];
+    if (contributingStrategies.length === 0) {
+      const lastVote = lastVoteBySymbol.get(symbol);
+      const signalType = side as 'BUY' | 'SELL';
+      if (lastVote?.auditRecord?.individualVotes?.length) {
+        contributingStrategies = lastVote.auditRecord.individualVotes
+          .filter((v) => v.signal?.type === signalType)
+          .map((v) => v.strategy);
+      }
+    }
 
     const isProfitable = pnl > 0;
     const winLossReason =
@@ -882,6 +909,7 @@ async function main() {
         // Evaluate strategies first — always produce audit records for the
         // dashboard's Strategy Votes panel, regardless of subsequent blocks.
         const voteResult = await engine.evaluate(symbol, sanitizedData);
+        lastVoteBySymbol.set(symbol, voteResult);
         dashboard.pushAuditRecord(voteResult.auditRecord);
         dashboard.setStrategyPerformances(engine.getStrategyPerformances());
         dashboard.setTradeResults(engine.getTradeResults());
@@ -1072,6 +1100,16 @@ async function main() {
           candlesCount: sanitizedData.candles.length,
         });
 
+        // Refresh the portfolio total-exposure cap from live equity BEFORE the
+        // guard checks it (the cap defaults to 0, so setting it after the check
+        // would permanently block every symbol on the first cycle).
+        const portfolioBalance = await riskManager.getBalance();
+        if (portfolioBalance?.totalEquity) {
+          const allocated =
+            portfolioBalance.totalEquity * (riskConfig.capitalAllocationPercent / 100);
+          portfolio.setMaxTotalExposureUsd(allocated * riskConfig.leverage);
+        }
+
         const portfolioCheck = await portfolio.canOpenNewPosition(symbol);
         if (!portfolioCheck.allowed) {
           logger.info('>>> LIVE TRACE: BLOCKED BY PORTFOLIO', {
@@ -1098,12 +1136,6 @@ async function main() {
           atrValue,
         });
 
-        const balance = await riskManager.getBalance();
-        // Tighten the portfolio total-exposure cap to allocated capital × leverage.
-        if (balance?.totalEquity) {
-          const allocated = balance.totalEquity * (riskConfig.capitalAllocationPercent / 100);
-          portfolio.setMaxTotalExposureUsd(allocated * riskConfig.leverage);
-        }
         logger.info('>>> LIVE TRACE: RISK EVALUATION', {
           coin: symbol,
           signal: voteResult.signal.type,
@@ -1113,8 +1145,8 @@ async function main() {
           stopLoss: riskResult.approvedSignal?.stopLoss?.toFixed(2),
           takeProfit: riskResult.approvedSignal?.takeProfit?.toFixed(2),
           riskAmount: riskResult.approvedSignal?.riskAmount?.toFixed(4),
-          capitalAvailable: balance?.availableBalance?.toFixed(2),
-          capitalTotal: balance?.totalEquity?.toFixed(2),
+          capitalAvailable: portfolioBalance?.availableBalance?.toFixed(2),
+          capitalTotal: portfolioBalance?.totalEquity?.toFixed(2),
           riskManagerStatus: riskManager.getStatus(),
         });
 
@@ -1244,6 +1276,20 @@ async function main() {
             trainingSide,
             tradingConfig.demoTrainingTradeSize,
           );
+          // Attribute the training trade to the latest consensus vote so its
+          // outcome still feeds the learning engine even though it bypasses the
+          // normal entry path.
+          if (!positionContributingStrategies.has(referenceSymbol)) {
+            const vote = lastVoteBySymbol.get(referenceSymbol);
+            if (vote?.auditRecord?.individualVotes?.length) {
+              positionContributingStrategies.set(
+                referenceSymbol,
+                vote.auditRecord.individualVotes
+                  .filter((v) => v.signal?.type === trainingSide)
+                  .map((v) => v.strategy),
+              );
+            }
+          }
           lastTradeTimestamp = Date.now();
         } catch (e) {
           logger.warn('Demo training trade failed', { error: (e as Error).message });

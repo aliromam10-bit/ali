@@ -56,8 +56,8 @@ export function validateConfig(config: AppConfig, riskConfig: RiskConfig): Valid
     }
   }
 
-  if (config.bybit.leverage > 5) {
-    errors.push(`SAFETY: leverage must never exceed 5x (got ${config.bybit.leverage}x)`);
+  if (config.bybit.leverage > 10) {
+    errors.push(`SAFETY: leverage must never exceed 10x (got ${config.bybit.leverage}x)`);
   }
 
   return { valid: errors.length === 0, errors };

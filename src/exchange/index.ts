@@ -176,7 +176,56 @@ export class BybitConnector {
 
   async fetchBalance(): Promise<Balances> {
     const bal = await withRetry(() => this.exchange.fetchBalance());
+    // DEBUG (balance investigation): print the RAW, unparsed Bybit response so we
+    // can confirm which field/accountType the bot is reading for equity.
+    logger.info('DEBUG fetchBalance raw response', {
+      rawInfo: bal?.info,
+      usdtCoin: (bal as any)?.USDT,
+      accountList: (bal?.info as any)?.result?.list,
+    });
     return bal;
+  }
+
+  /**
+   * Parses a Bybit unified-account balance response into equity / available /
+   * wallet figures. Bybit v5 returns these account-level fields as STRINGS, and
+   * several are empty ("") when not applicable. `Number("")` is 0 and
+   * `"" ?? x` does NOT fall through (nullish only catches null/undefined), so a
+   * naive parse silently yields 0 ("equity: 0.00"). We coerce safely, treat
+   * empty/NaN as 0, and prefer the ccxt-computed per-coin USDT `free` (already
+   * = walletBalance − used margin) for available balance when the account
+   * aggregate is empty. Single source of truth shared with RiskManager.
+   */
+  static parseBybitBalance(raw: any): {
+    totalEquity: number;
+    availableBalance: number;
+    walletBalance: number;
+  } | null {
+    const num = (v: any): number => {
+      const n = typeof v === 'string' ? Number(v) : v;
+      return Number.isFinite(n) ? (n as number) : 0;
+    };
+
+    const account = raw?.info?.result?.list?.[0];
+    const totalEquity = num(account?.totalEquity);
+    const walletBalance = num(account?.walletBalance);
+
+    const usdt = raw?.USDT;
+    const usdtFree = usdt ? num(usdt.free) : 0;
+    const aggAvailable = num(account?.totalAvailableBalance);
+    const availableBalance = aggAvailable > 0 ? aggAvailable : usdtFree;
+
+    if (totalEquity > 0 || availableBalance > 0) {
+      return { totalEquity, availableBalance, walletBalance };
+    }
+    if (usdt) {
+      return {
+        totalEquity: usdtFree + num(usdt.used),
+        availableBalance: usdtFree,
+        walletBalance: num(usdt.total),
+      };
+    }
+    return null;
   }
 
   async testConnection(): Promise<{ ok: boolean; message: string }> {
@@ -197,11 +246,8 @@ export class BybitConnector {
       checks.push('✓ Bybit server reachable');
 
       const balance = await withRetry(() => this.exchange.fetchBalance());
-      const account = (balance.info as any)?.result?.list?.[0];
-      const equity =
-        account?.totalMarginBalance != null
-          ? account.totalMarginBalance
-          : (balance.USDT?.free ?? 0);
+      const parsed = BybitConnector.parseBybitBalance(balance);
+      const equity = parsed ? parsed.totalEquity : 0;
 
       checks.push(`✓ Futures account detected (equity: ${Number(equity).toFixed(2)} USDT)`);
 

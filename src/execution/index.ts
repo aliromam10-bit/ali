@@ -342,6 +342,11 @@ export class OrderExecutor {
       };
     }
 
+    // Mark immediately so the same signalId can never be re-executed, even if a
+    // later step (order placement, fill confirmation) throws before the chunk
+    // loop reaches its own markSignalProcessed call (now removed from the loop).
+    this.guard.markSignalProcessed(signalId);
+
     try {
       const positionCheck = this.guard.canPlaceOrder(
         sym,
@@ -552,7 +557,6 @@ export class OrderExecutor {
       this.guard.markOrderId(order.id);
       if (!orderStarted) {
         this.guard.beginOrder(sym, side as TradeSide, order.id);
-        this.guard.markSignalProcessed(signalId);
         orderStarted = true;
       }
 

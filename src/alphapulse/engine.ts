@@ -3,6 +3,7 @@ import { type TradeResult, type IStrategy } from '../strategy/types';
 import { type RawCandle } from '../data/types';
 import { ReasoningFeed } from '../reasoning/feed';
 import { logger } from '../utils';
+import { clamp } from '../utils/helpers';
 import { StrategyRegistry } from './registry';
 import { VersionStore } from './version-store';
 import { BacktestRunner } from './backtest-runner';
@@ -349,6 +350,33 @@ export class AlphaPulse {
         `⏸ Disabled weak strategy ${m.name} (score ${m.metrics?.compositeScore ?? 0})`,
         this.config.symbol,
       );
+    }
+
+    // Feed live strategy weighting from AlphaPulse's composite scores. A
+    // strategy's consensus weight is scaled by how it performs relative to the
+    // activation floor: score == floor → 1.0x, score == 1.0 (best possible) →
+    // 1.5x, score well below floor but still active (safety floor) → down to
+    // 0.5x. Strategies with no metrics yet keep their configured weight. This
+    // makes well-performing strategies gain influence over time, not just get
+    // enabled/disabled.
+    const floor = this.config.minActiveScore;
+    for (const m of this.registry.list()) {
+      if (m.status === 'disabled') {
+        this.engine.setWeight(m.name, 0.1);
+        continue;
+      }
+      if (m.metrics == null) continue; // not enough data yet — leave as configured
+      const score = m.metrics.compositeScore;
+      // Linear map: floor→1.0, 1.0→1.5, and clamp the low side at 0.5.
+      const ratio =
+        floor > 0 && floor < 1
+          ? score < floor
+            ? score / floor
+            : (score - floor) / (1 - floor)
+          : 1;
+      const multiplier = clamp(score < floor ? 0.5 + 0.5 * ratio : 1.0 + 0.5 * ratio, 0.5, 1.5);
+      const newWeight = +(this.engine.getBaseWeight(m.name) * multiplier).toFixed(2);
+      this.engine.setWeight(m.name, newWeight);
     }
   }
 

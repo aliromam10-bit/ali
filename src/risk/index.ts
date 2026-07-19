@@ -1,4 +1,4 @@
-import { type BybitConnector } from '../exchange';
+import { BybitConnector } from '../exchange';
 import {
   logger,
   logTrade,
@@ -646,24 +646,7 @@ export class RiskManager {
     availableBalance: number;
     walletBalance: number;
   } | null {
-    const account = raw?.info?.result?.list?.[0];
-    const totalEquity = account?.totalEquity != null ? Number(account.totalEquity) : 0;
-    const availableRaw = account?.totalAvailableBalance;
-    const availableBalance =
-      Number.isFinite(Number(availableRaw)) && Number(availableRaw) > 0 ? Number(availableRaw) : 0;
-    const walletBalance = account?.walletBalance != null ? Number(account.walletBalance) : 0;
-    if (totalEquity > 0 || availableBalance > 0) {
-      return { totalEquity, availableBalance, walletBalance };
-    }
-    const usdt = raw?.USDT;
-    if (usdt) {
-      return {
-        totalEquity: (Number(usdt.free) || 0) + (Number(usdt.used) || 0),
-        availableBalance: Number(usdt.free) || 0,
-        walletBalance: Number(usdt.total) || 0,
-      };
-    }
-    return null;
+    return BybitConnector.parseBybitBalance(raw);
   }
 
   /**

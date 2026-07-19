@@ -26,6 +26,9 @@ export class StrategyEngine {
   private readonly strategies: IStrategy[];
   private readonly config: TradingConfig;
   private readonly weightMap: Map<string, number>;
+  /** Configured (immutable) base weight per strategy, used as the anchor for
+   *  AlphaPulse's score-driven live-weight adjustments. */
+  private readonly baseWeightMap: Map<string, number>;
   private readonly enabled: Set<string>;
   readonly brain: Brain;
   private lastRegime: RegimeResult | null = null;
@@ -37,6 +40,7 @@ export class StrategyEngine {
     this.strategies = strategies;
     this.config = config;
     this.weightMap = new Map(config.strategyWeights.map((w) => [w.name, w.weight]));
+    this.baseWeightMap = new Map(config.strategyWeights.map((w) => [w.name, w.weight]));
     this.enabled = new Set(strategies.map((s) => s.name));
     this.brain = new Brain();
     this.initPerformances();
@@ -58,6 +62,7 @@ export class StrategyEngine {
     this.strategies.push(strategy);
     this.enabled.add(strategy.name);
     this.weightMap.set(strategy.name, 1);
+    this.baseWeightMap.set(strategy.name, 1);
     if (!this.strategyPerformances.has(strategy.name)) {
       this.strategyPerformances.set(strategy.name, {
         strategy: strategy.name,
@@ -87,6 +92,12 @@ export class StrategyEngine {
   /** Adjust a strategy's consensus weight (used by the autonomous engine). */
   setWeight(name: string, weight: number): void {
     this.weightMap.set(name, +Math.max(0.1, Math.min(2, weight)).toFixed(2));
+  }
+
+  /** Returns the configured base weight for a strategy (the anchor AlphaPulse
+   *  multiplies by its performance score). Falls back to the current weight. */
+  getBaseWeight(name: string): number {
+    return this.baseWeightMap.get(name) ?? this.weightMap.get(name) ?? 1;
   }
 
   private initPerformances(): void {

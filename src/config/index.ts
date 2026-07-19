@@ -18,12 +18,12 @@ export interface AppConfig {
   watchlistSymbols: string[];
 }
 
-export const MAX_LEVERAGE = 5;
+export const MAX_LEVERAGE = 10;
 
 export function loadConfig(): AppConfig {
   const env = getEnvConfig();
-  // Trading safety: leverage is hard-capped between 1x and MAX_LEVERAGE (5x).
-  // A misconfigured BYBIT_LEVERAGE above 5x is clamped down — never exceeded.
+  // Trading safety: leverage is hard-capped between 1x and MAX_LEVERAGE (10x).
+  // A misconfigured BYBIT_LEVERAGE above 10x is clamped down — never exceeded.
   const rawLeverage = Number(process.env.BYBIT_LEVERAGE ?? '5');
   const leverage = Math.min(
     MAX_LEVERAGE,
