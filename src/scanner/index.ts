@@ -1,5 +1,5 @@
 import { type BybitConnector } from '../exchange';
-import { logger } from '../utils';
+import { logger, toCanonicalSymbol } from '../utils';
 import { ReasoningFeed } from '../reasoning/feed';
 
 export interface MarketInfo {
@@ -135,7 +135,7 @@ export class MarketScanner {
 
       // Restrict to user-configured watchlist when provided
       if (this.watchlistSymbols.length > 0) {
-        const watchlistSet = new Set(this.watchlistSymbols);
+        const watchlistSet = new Set(this.watchlistSymbols.map(toCanonicalSymbol));
         this.tradableSymbols = this.tradableSymbols.filter((m) => watchlistSet.has(m.symbol));
         if (this.tradableSymbols.length === 0) {
           logger.warn('MarketScanner: watchlist set but no symbols matched exchange markets', {

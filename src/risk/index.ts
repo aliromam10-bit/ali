@@ -1041,6 +1041,15 @@ export class RiskManager {
   /** Rounds a quantity DOWN to the exchange step and precision; never returns < 0. */
 
   private async fetchUsdtBalance(): Promise<number | null> {
+    const fixedCapital = process.env.TRADE_CAPITAL;
+    if (fixedCapital) {
+      const cap = Number(fixedCapital);
+      if (Number.isFinite(cap) && cap > 0) {
+        this.balanceCache = { value: cap, ts: Date.now() };
+        return cap;
+      }
+    }
+
     const now = Date.now();
     if (this.balanceCache && now - this.balanceCache.ts < RiskManager.BALANCE_TTL_MS) {
       return this.balanceCache.value;
@@ -1048,17 +1057,12 @@ export class RiskManager {
     try {
       const balance = await this.connector.fetchBalance();
       const parsed = RiskManager.parseBybitBalance(balance);
-      // The available balance is the spendable capital; fall back to total
-      // equity when the account-level available figure is empty/zero (Bybit's
-      // unified account sometimes reports "" at the top level while the per-coin
-      // breakdown still holds real balances).
       let value: number | null =
         parsed && parsed.availableBalance > 0 ? parsed.availableBalance : null;
       if (value === null && parsed && parsed.totalEquity > 0) {
         value = parsed.totalEquity;
       }
       if (value !== null && Number.isFinite(value)) {
-        // Track peak equity for drawdown protection.
         if (value > this.peakEquity) this.peakEquity = value;
         if (this.peakEquity > 0 && value < this.peakEquity) {
           this.currentDrawdown = (this.peakEquity - value) / this.peakEquity;

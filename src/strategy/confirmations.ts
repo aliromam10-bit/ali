@@ -39,7 +39,7 @@ export interface Swing {
 }
 
 const MIN_CONFIRMATIONS = 7;
-const MIN_CONFIDENCE = 0.75;
+const MIN_CONFIDENCE = 0.60;
 
 export function toSeries(candles: RawCandle[]): Series {
   return {
