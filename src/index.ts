@@ -325,6 +325,7 @@ async function main() {
   dashboard.setPositionScaler(positionScaler);
   dashboard.setAiTradeJournal(tradeJournal);
   dashboard.setPerformanceAnalytics(performanceAnalytics);
+  dashboard.setMarketIntelligence(marketIntelligence);
 
   // Restore recent trade history
   {

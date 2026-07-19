@@ -1,3 +1,4 @@
+import Parser from 'rss-parser';
 import { logger } from '../utils';
 import { ReasoningFeed } from '../reasoning/feed';
 
@@ -6,6 +7,15 @@ export interface MarketSentiment {
   score: number;
   label: string;
   timestamp: number;
+}
+
+export interface NewsHeadline {
+  title: string;
+  url: string;
+  source: string;
+  positiveVotes: number;
+  negativeVotes: number;
+  publishedAt: string;
 }
 
 export interface TrendingCoin {
@@ -23,6 +33,7 @@ export interface IntelligenceData {
   topLosers: TrendingCoin[];
   marketSentiments: MarketSentiment[];
   newsSentiment: number;
+  headlines: NewsHeadline[];
   fundingRates: Record<string, number>;
   openInterest: Record<string, number>;
   longShortRatios: Record<string, number>;
@@ -38,6 +49,7 @@ export class MarketIntelligence {
   constructor(refreshIntervalMs = 5 * 60 * 1000) {
     this.feed = ReasoningFeed.getInstance();
     this.refreshIntervalMs = refreshIntervalMs;
+    this.rssParser = new Parser();
   }
 
   async start(): Promise<void> {
@@ -57,10 +69,11 @@ export class MarketIntelligence {
 
   private async refresh(): Promise<void> {
     try {
-      const [fgi, sentiments, cgData] = await Promise.all([
+      const [fgi, sentiments, cgData, oiData] = await Promise.all([
         this.fetchFearGreedIndex(),
         this.fetchSentiments(),
         this.fetchCoinGeckoData(),
+        this.fetchBybitOpenInterest(),
       ]);
 
       this.cache = {
@@ -71,15 +84,16 @@ export class MarketIntelligence {
         topLosers: cgData.losers,
         marketSentiments: sentiments,
         newsSentiment: this.computeAggregateSentiment(sentiments),
+        headlines: this.headlines,
         fundingRates: {},
-        openInterest: {},
-        longShortRatios: {},
+        openInterest: oiData.openInterest,
+        longShortRatios: oiData.longShortRatios,
         timestamp: Date.now(),
       };
 
       this.feed.push(
         'SYSTEM',
-        `📊 MarketIntelligence: Fear & Greed ${fgi.label} (${fgi.index}), ${sentiments.length} sentiment sources, ${cgData.trending.length} trending, ${cgData.gainers.length} gainers, ${cgData.losers.length} losers`,
+        `📊 MarketIntelligence: Fear & Greed ${fgi.label} (${fgi.index}), ${sentiments.length} sentiment sources, ${cgData.trending.length} trending, ${cgData.gainers.length} gainers, ${cgData.losers.length} losers, ${Object.keys(oiData.openInterest).length} OI symbols`,
       );
     } catch (err) {
       logger.error('MarketIntelligence refresh failed', { error: (err as Error).message });
@@ -109,40 +123,81 @@ export class MarketIntelligence {
     return { index: 50, label: 'Neutral' };
   }
 
+  private headlines: NewsHeadline[] = [];
+  private rssParser: Parser;
+
   private async fetchSentiments(): Promise<MarketSentiment[]> {
     const sentiments: MarketSentiment[] = [];
     const now = Date.now();
+    this.headlines = [];
 
     try {
-      const token = process.env.CRYPTONEURAL_API_TOKEN || process.env.CRYPTOPANIC_API_TOKEN || '';
-      if (token) {
-        const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 8000);
-        const res = await fetch(
-          `https://cryptopanic.com/api/v1/posts/?auth_token=${token}&kind=news&limit=5`,
-          { signal: controller.signal },
-        );
-        clearTimeout(timeout);
-        if (res.ok) {
-          const data = (await res.json()) as any;
-          const results = data?.results ?? [];
-          const positive = results.filter(
-            (r: any) => (r.votes?.positive ?? 0) > (r.votes?.negative ?? 0),
-          ).length;
-          const total = results.length || 1;
-          sentiments.push({
-            source: 'CryptoPanic',
-            score: (positive / total) * 100,
-            label: positive > total / 2 ? 'Bullish' : 'Bearish',
-            timestamp: now,
-          });
+      const feeds = await Promise.allSettled([
+        this.fetchRssFeed('https://www.coindesk.com/arc/outboundfeeds/rss/', 'CoinDesk'),
+        this.fetchRssFeed('https://cointelegraph.com/rss', 'CoinTelegraph'),
+      ]);
+
+      for (const result of feeds) {
+        if (result.status === 'fulfilled') {
+          this.headlines.push(...result.value);
         }
+      }
+
+      this.headlines.sort(
+        (a, b) => new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime(),
+      );
+
+      if (this.headlines.length > 0) {
+        sentiments.push({
+          source: 'RSS News',
+          score: 50,
+          label: 'Neutral',
+          timestamp: now,
+        });
       }
     } catch (err) {
       logger.warn('fetchSentiments failed', { error: (err as Error).message });
     }
 
     return sentiments;
+  }
+
+  private async fetchRssFeed(url: string, sourceName: string): Promise<NewsHeadline[]> {
+    const items: NewsHeadline[] = [];
+    try {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 10000);
+      const res = await fetch(url, { signal: controller.signal });
+      clearTimeout(timeout);
+
+      if (!res.ok) {
+        logger.warn(`RSS feed ${sourceName} returned ${res.status}`);
+        return items;
+      }
+
+      const xml = await res.text();
+      const feed = await this.rssParser.parseString(xml);
+      const feedItems = feed.items ?? [];
+
+      for (const item of feedItems.slice(0, 8)) {
+        const title = item.title || '';
+        const link = item.link || '';
+        const pubDate = item.pubDate || item.isoDate || '';
+        if (title && link) {
+          items.push({
+            title,
+            url: link,
+            source: sourceName,
+            positiveVotes: 0,
+            negativeVotes: 0,
+            publishedAt: pubDate,
+          });
+        }
+      }
+    } catch (err) {
+      logger.warn(`RSS feed ${sourceName} failed`, { error: (err as Error).message });
+    }
+    return items;
   }
 
   private async fetchCoinGeckoData(): Promise<{
@@ -215,5 +270,37 @@ export class MarketIntelligence {
   private computeAggregateSentiment(sentiments: MarketSentiment[]): number {
     if (sentiments.length === 0) return 50;
     return sentiments.reduce((sum, s) => sum + s.score, 0) / sentiments.length;
+  }
+
+  private async fetchBybitOpenInterest(): Promise<{
+    openInterest: Record<string, number>;
+    longShortRatios: Record<string, number>;
+  }> {
+    const result: { openInterest: Record<string, number>; longShortRatios: Record<string, number> } = {
+      openInterest: {},
+      longShortRatios: {},
+    };
+    try {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 10000);
+      const res = await fetch('https://api.bybit.com/v5/market/tickers?category=linear', {
+        signal: controller.signal,
+      });
+      clearTimeout(timeout);
+      if (res.ok) {
+        const data = (await res.json()) as any;
+        const tickers = data?.result?.list ?? [];
+        for (const t of tickers) {
+          const symbol = t.symbol || '';
+          const oi = parseFloat(t.openInterest);
+          if (symbol && !isNaN(oi) && oi > 0) {
+            result.openInterest[symbol] = oi;
+          }
+        }
+      }
+    } catch (err) {
+      logger.warn('fetchBybitOpenInterest failed', { error: (err as Error).message });
+    }
+    return result;
   }
 }

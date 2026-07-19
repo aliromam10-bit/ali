@@ -1037,7 +1037,7 @@ body{
     <!-- NEWS / SCALER / JOURNAL / PERFORMANCE ANALYTICS -->
     <div class="grid-4" style="margin-bottom:8px">
       <div class="card">
-        <div class="card-header">📰 News Filter</div>
+        <div class="card-header">📰 Market News <span id="fgiIndicator" style="margin-left:auto;font-size:10px;font-weight:400"></span></div>
         <div class="card-body compact" id="newsPanel" style="max-height:200px;overflow-y:auto"></div>
       </div>
       <div class="card">
@@ -1198,6 +1198,7 @@ function render(){
   runSafe('renderAdvanced', () => renderAdvanced(d.advancedAnalysis));
   runSafe('renderSystem', () => renderSystem(d.system));
   runSafe('renderPerf', () => renderPerf(d.strategyPerformances));
+  runSafe('renderFearGreed', () => renderFearGreed(d.fearGreed));
   runSafe('renderNews', () => renderNews(d.news));
   runSafe('renderScaler', () => renderScaler(d.scaler));
   runSafe('renderJournal', () => renderJournal(d.journal));
@@ -1558,26 +1559,67 @@ function renderAdvanced(a){
   `;
 }
 
+function renderFearGreed(fg){
+  const el = document.getElementById('fgiIndicator');
+  if(!fg){
+    if(el) el.textContent = '';
+    return;
+  }
+  const idx = fg.index;
+  const label = fg.label;
+  let color = 'var(--accent-green)';
+  if(idx <= 25) color = 'var(--accent-red)';
+  else if(idx <= 45) color = '#f59e0b';
+  else if(idx <= 55) color = '#eab308';
+  else if(idx <= 75) color = '#84cc16';
+  const bar = '<span style="display:inline-block;width:40px;height:6px;border-radius:3px;background:linear-gradient(to right,var(--accent-red),#f59e0b,#eab308,#84cc16,var(--accent-green));vertical-align:middle;margin:0 4px;position:relative"><span style="position:absolute;left:'+((idx/100)*100)+'%;top:-2px;width:10px;height:10px;border-radius:50%;background:'+color+';border:1px solid var(--bg-primary);transform:translateX(-50%)"></span></span>';
+  if(el) el.innerHTML = 'FGI: <strong>'+idx+'</strong> '+label+' '+bar;
+}
+
 function renderNews(news){
   const el = document.getElementById('newsPanel');
+  const parts = [];
+
   if(!news){
-    el.innerHTML = '<div style="text-align:center;color:var(--text-muted);padding:8px 0">News filter inactive</div>';
+    el.innerHTML = '<div style="text-align:center;color:var(--text-muted);padding:8px 0">News feed inactive</div>';
     return;
   }
+
   if(news.blocked){
-    el.innerHTML = '<div style="color:var(--accent-red);font-size:11px;margin-bottom:4px">⛔ Trading blocked by news window</div>';
+    parts.push('<div style="color:var(--accent-red);font-size:11px;margin-bottom:4px">⛔ Trading blocked by news window</div>');
   }
-  if(!news.upcoming.length){
-    el.innerHTML += '<div style="text-align:center;color:var(--text-muted);padding:8px 0">No upcoming events</div>';
+
+  if(news.headlines && news.headlines.length){
+    parts.push('<div style="font-size:10px;font-weight:600;color:var(--text-secondary);margin-bottom:4px">LIVE CRYPTO NEWS</div>');
+    parts.push(news.headlines.map(h => {
+      const sentiment = h.positiveVotes > h.negativeVotes ? 'bullish' : h.negativeVotes > h.positiveVotes ? 'bearish' : 'neutral';
+      const color = sentiment === 'bullish' ? 'var(--accent-green)' : sentiment === 'bearish' ? 'var(--accent-red)' : 'var(--text-muted)';
+      return `<div class="th-item" style="margin-bottom:2px">
+        <span style="color:${color};font-size:9px;margin-right:4px">${sentiment === 'bullish' ? '▲' : sentiment === 'bearish' ? '▼' : '◆'}</span>
+        <a href="${h.url}" target="_blank" rel="noopener" style="color:var(--text-primary);font-size:10px;text-decoration:none" title="${h.title.replace(/"/g,'&quot;')}">${h.title}</a>
+      </div>`;
+    }).join(''));
+  } else if(news.upcoming && news.upcoming.length) {
+    if(news.headlines) parts.push('<hr style="border-color:var(--border-color);margin:4px 0">');
+  }
+
+  if(news.upcoming && news.upcoming.length){
+    if(!news.headlines) parts.push('<div style="font-size:10px;font-weight:600;color:var(--text-secondary);margin-bottom:4px">UPCOMING EVENTS</div>');
+    parts.push(news.upcoming.map(e => `
+      <div class="th-item">
+        <span class="side ${e.impact === 'high' ? 'SELL' : 'BUY'}" style="font-size:10px">${e.impact.toUpperCase()}</span>
+        <span style="color:var(--text-secondary);font-size:10px">${e.title}</span>
+        <span class="time">${new Date(e.time).toLocaleString()}</span>
+      </div>
+    `).join(''));
+  }
+
+  if(!parts.length){
+    el.innerHTML = '<div style="text-align:center;color:var(--text-muted);padding:8px 0">No upcoming events</div>';
     return;
   }
-  el.innerHTML += news.upcoming.map(e => `
-    <div class="th-item">
-      <span class="side ${e.impact === 'high' ? 'SELL' : 'BUY'}" style="font-size:10px">${e.impact.toUpperCase()}</span>
-      <span style="color:var(--text-secondary);font-size:10px">${e.title}</span>
-      <span class="time">${new Date(e.time).toLocaleString()}</span>
-    </div>
-  `).join('');
+
+  el.innerHTML = parts.join('');
 }
 
 function renderScaler(s){

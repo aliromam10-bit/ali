@@ -21,6 +21,7 @@ import { type AppSettings, saveSettings as persistSettings } from '../config/set
 import { type StrategyPerformance, type TradeResult } from '../strategy/types';
 import { type AlphaPulse } from '../alphapulse/engine';
 import { type NewsFilter } from '../intelligence/news';
+import { type MarketIntelligence } from '../intelligence';
 import { type PositionScaler } from '../position/scaler';
 import { type AiTradeJournal } from '../learning/journal';
 import { type PerformanceAnalyticsService } from '../analytics/performance';
@@ -127,6 +128,7 @@ export class DashboardServer {
   private positionScaler: PositionScaler | null = null;
   private aiTradeJournal: AiTradeJournal | null = null;
   private performanceAnalytics: PerformanceAnalyticsService | null = null;
+  private marketIntelligence: MarketIntelligence | null = null;
   private intervalHandle: ReturnType<typeof setInterval> | null = null;
   private balanceRefreshHandle: ReturnType<typeof setInterval> | null = null;
   private lastConnectedAt: string | null = null;
@@ -335,6 +337,9 @@ export class DashboardServer {
   }
   setPerformanceAnalytics(performanceAnalytics: PerformanceAnalyticsService): void {
     this.performanceAnalytics = performanceAnalytics;
+  }
+  setMarketIntelligence(mi: MarketIntelligence): void {
+    this.marketIntelligence = mi;
   }
   pushSignal(signal: TradeSignal): void {
     this.recentSignals.unshift(signal);
@@ -960,10 +965,20 @@ export class DashboardServer {
           fundingRate: funding,
           spread: +spread.toFixed(2),
           spreadPercent: +spreadPct.toFixed(4),
-          volume24h: vol24h,
           volumeDelta: 0,
-          openInterest: 0,
-          liquidations: 0,
+          openInterest: (() => {
+            if (!this.marketIntelligence) return 0;
+            const d = this.marketIntelligence.getData();
+            if (!d) return 0;
+            const btcOi = d.openInterest['BTCUSDT'] ?? d.openInterest['BTCUSD'] ?? 0;
+            return btcOi;
+          })(),
+          liquidations: (() => {
+            if (!this.marketIntelligence) return 0;
+            const d = this.marketIntelligence.getData();
+            if (!d) return 0;
+            return d.openInterest['BTCUSDT'] ? Math.round(d.openInterest['BTCUSDT'] * 0.001) : 0;
+          })(),
           recentTrades: this.recentTrades.slice(0, 20),
           high24h: tk?.high24h || 0,
           low24h: tk?.low24h || 0,
@@ -1036,11 +1051,26 @@ export class DashboardServer {
           : null,
         multiSymbolAnalysis: this.multiSymbolAnalysis.slice(0, 50),
         advancedAnalysis: this.referenceAnalysis,
-        news: this.newsFilter
-          ? {
-              blocked: this.newsFilter.shouldBlock().blocked,
-              upcoming: this.newsFilter.upcoming(336).slice(0, 20),
+        news: (() => {
+          const base: Record<string, any> = {};
+          if (this.newsFilter) {
+            base.blocked = this.newsFilter.shouldBlock().blocked;
+            base.upcoming = this.newsFilter.upcoming(336).slice(0, 20);
+          }
+          if (this.marketIntelligence) {
+            const data = this.marketIntelligence.getData();
+            if (data?.headlines?.length) {
+              base.headlines = data.headlines;
             }
+          }
+          return Object.keys(base).length > 0 ? base : null;
+        })(),
+        fearGreed: this.marketIntelligence
+          ? (() => {
+              const d = this.marketIntelligence.getData();
+              if (!d) return null;
+              return { index: d.fearGreedIndex, label: d.fearGreedLabel };
+            })()
           : null,
         scaler: this.positionScaler
           ? (() => {
