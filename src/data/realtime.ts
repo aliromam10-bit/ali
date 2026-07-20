@@ -754,7 +754,17 @@ export class BybitRealtime {
 
       if (prevSize > 0 && currSize === 0) {
         logger.info('Position fully closed via WebSocket', { symbol: sym });
-        this.emit('position_closed', { symbol: sym, timestamp: Date.now() });
+        // Carry the authoritative exchange figures so the consumer can compute
+        // a real PnL instead of falling back to a zero-pnl entry price.
+        this.emit('position_closed', {
+          symbol: sym,
+          timestamp: Date.now(),
+          side: positionUpdate.side,
+          entryPrice: positionUpdate.entryPrice,
+          markPrice: positionUpdate.markPrice,
+          realisedPnl: positionUpdate.realisedPnl,
+          avgPrice: parseFloat(item.avgPrice) || positionUpdate.markPrice,
+        });
         this.prevPositionSizes.delete(sym);
       } else if (prevSize > 0 && currSize < prevSize && currSize > 0) {
         logger.info('Position partially reduced via WebSocket', {

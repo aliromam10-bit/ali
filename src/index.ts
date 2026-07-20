@@ -461,6 +461,19 @@ async function main() {
   // --- Event Handlers --------------------------------------------------------
   const rt = dashboard.getRealtime();
 
+  // Guards against double-counting a single close when both the `order`-topic
+  // `sl_tp_hit` event and the `position`-topic `position_closed` event fire for
+  // the same fill (Bybit commonly emits both). Without this, one trade would
+  // be recorded and learned from twice.
+  const recentlyClosed = new Map<string, number>();
+  function markClosed(symbol: string): boolean {
+    const now = Date.now();
+    const last = recentlyClosed.get(symbol) ?? 0;
+    if (now - last < 10_000) return false;
+    recentlyClosed.set(symbol, now);
+    return true;
+  }
+
   // Subscribe to private WS channels so the bot itself receives order-fill
   // notifications (including reduce-only StopLoss/TakeProfit fills). Without
   // the `order` topic, the `sl_tp_hit` handler never fires and real SL/TP
@@ -480,8 +493,8 @@ async function main() {
   rt.on('sl_tp_hit', (hit: ProtectiveOrderHit) => {
     const match = matchPosition(hit.symbol);
     if (!match) return;
+    if (!markClosed(hit.symbol)) return;
 
-    // Remove dedup gate: always process SL/TP hits
     const rawPnl = computePnl(match.side, match.entryPrice, hit.fillPrice, match.positionSize);
     const exitReason = hit.stopOrderType === 'StopLoss' ? 'stop_loss' : 'take_profit';
     const sym = match.symbol;
@@ -506,39 +519,77 @@ async function main() {
     );
   });
 
-  rt.on('position_closed', (evt: { symbol: string }) => {
+  rt.on('position_closed', (evt: {
+    symbol: string;
+    side?: string;
+    entryPrice?: number;
+    markPrice?: number;
+    avgPrice?: number;
+    realisedPnl?: number;
+  }) => {
     const match = matchPosition(evt.symbol);
     if (!match) return;
+    if (!markClosed(evt.symbol)) return;
 
-    const ticker = dashboard.getRealtime().getLatestTicker(evt.symbol);
-    const currentPrice = ticker?.lastPrice ?? 0;
-    if (currentPrice <= 0) {
-      // Cannot compute PnL without a valid price — clean up state anyway but
-      // log the issue so the operator can investigate.
-      logger.warn('position_closed: no valid ticker price, using entry price as fallback', {
-        symbol: evt.symbol,
-      });
+    // Prefer the exchange's authoritative realised PnL. If the WS payload
+    // didn't carry it, fall back to computing from the close price (markPrice
+    // or avgPrice from the position update, then the live ticker).
+    let rawPnl = typeof evt.realisedPnl === 'number' && evt.realisedPnl !== 0 ? evt.realisedPnl : 0;
+    const closePrice =
+      evt.markPrice && evt.markPrice > 0
+        ? evt.markPrice
+        : evt.avgPrice && evt.avgPrice > 0
+          ? evt.avgPrice
+          : dashboard.getRealtime().getLatestTicker(evt.symbol)?.lastPrice ?? 0;
+
+    // Classify the exit reason from the close price vs the known SL/TP levels
+    // on the local position. This makes real SL/TP closes detectable even when
+    // the `order` topic `sl_tp_hit` event does not fire.
+    let exitReason = 'manual_close';
+    const sl = match.stopLoss ?? 0;
+    const tp = match.takeProfit ?? 0;
+    if (closePrice > 0 && (sl > 0 || tp > 0)) {
+      const isLong = match.side === 'BUY';
+      const slDist = Math.abs(closePrice - sl);
+      const tpDist = Math.abs(closePrice - tp);
+      const threshold = Math.max(sl, tp) * 0.01 || 0.01; // 1% tolerance
+      if (sl > 0 && slDist <= threshold && slDist <= tpDist) {
+        exitReason = 'stop_loss';
+      } else if (tp > 0 && tpDist <= threshold) {
+        exitReason = 'take_profit';
+      }
     }
-    const exitPrice = currentPrice > 0 ? currentPrice : match.entryPrice;
-    const rawPnl = computePnl(match.side, match.entryPrice, exitPrice, match.positionSize);
+
+    if (rawPnl === 0 && closePrice > 0) {
+      rawPnl = computePnl(match.side, match.entryPrice, closePrice, match.positionSize);
+    }
     const sym = match.symbol;
 
-    cleanupLocalPosition(sym, rawPnl, 'manual_close');
+    cleanupLocalPosition(sym, rawPnl, exitReason);
 
     recordClosedTrade(
       sym,
       match.side,
       match.entryPrice,
       match.positionSize,
-      exitPrice,
+      closePrice > 0 ? closePrice : match.entryPrice,
       rawPnl,
-      'manual_close',
+      exitReason,
     );
+
+    logger.info('POSITION CLOSED (position_closed path)', {
+      symbol: sym,
+      reason: exitReason,
+      pnl: rawPnl,
+      closePrice,
+      source: rawPnl !== 0 ? 'realisedPnl/closePrice' : 'zero',
+    });
   });
 
   rt.on('liquidation', (evt: { symbol: string }) => {
     const match = matchPosition(evt.symbol);
     if (!match) return;
+    if (!markClosed(evt.symbol)) return;
 
     const ticker = dashboard.getRealtime().getLatestTicker(evt.symbol);
     const currentPrice = ticker?.lastPrice ?? 0;
