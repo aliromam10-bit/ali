@@ -488,54 +488,34 @@ export class DashboardServer {
     }
   }
 
-  start(maxPort = this.port + 100): Promise<number> {
-    return new Promise<number>((resolve) => {
-      const attempt = (candidate: number): void => {
-        const onError = (err: NodeJS.ErrnoException): void => {
-          this.closeServer();
-          if (err.code === 'EADDRINUSE') {
-            logger.error('Dashboard port already in use', { port: candidate });
-            if (candidate < maxPort) {
-              logger.warn('Trying next available port', { from: candidate, to: candidate + 1 });
-              this.port = candidate + 1;
-              this.createServer();
-              attempt(this.port);
-            } else {
-              logger.error(
-                `Could not start dashboard: port ${candidate} (and all ports up to ${maxPort}) ` +
-                  'are in use. Another instance of the dashboard may already be running. ' +
-                  'Stop the existing instance or free a port and retry.',
-                { port: candidate },
-              );
-              resolve(-1);
-            }
-            return;
-          }
-          logger.error('Dashboard failed to start', { error: err.message, code: err.code });
-          resolve(-1);
-        };
-
-        this.server.once('error', onError);
-        // Bind to 0.0.0.0 so Railway's proxy can reach the container on $PORT.
-        this.server.listen(candidate, '0.0.0.0', () => {
-          this.server.removeListener('error', onError);
-          this.port = candidate;
-          logger.info('Dashboard started', { port: this.port });
-          this.setupRealtime();
-          this.intervalHandle = setInterval(() => this.broadcast(), POLL_INTERVAL);
-          this.startBalanceRefresh();
-          // Immediately compute the reference-symbol advanced analysis so the
-          // AI / Risk / Market-Profile panels show live data on first render.
-          void this.refreshReferenceAnalysis();
-          this.referenceAnalysisHandle = setInterval(
-            () => void this.refreshReferenceAnalysis(),
-            15_000,
-          );
-          resolve(this.port);
-        });
+  start(): Promise<number> {
+    return new Promise<number>((resolve, reject) => {
+      const onError = (err: NodeJS.ErrnoException): void => {
+        this.closeServer();
+        logger.error('Dashboard failed to start', { error: err.message, code: err.code, port: this.port });
+        // On platforms like Railway the bot MUST own $PORT exclusively. A bind
+        // failure is fatal — do not fall through to other ports (that silently
+        // orphans the WebSocket server and blanks every dashboard widget).
+        reject(err);
       };
 
-      attempt(this.port);
+      this.server.once('error', onError);
+      // Bind to 0.0.0.0 so Railway's proxy can reach the container on $PORT.
+      this.server.listen(this.port, '0.0.0.0', () => {
+        this.server.removeListener('error', onError);
+        logger.info('Dashboard started', { port: this.port });
+        this.setupRealtime();
+        this.intervalHandle = setInterval(() => this.broadcast(), POLL_INTERVAL);
+        this.startBalanceRefresh();
+        // Immediately compute the reference-symbol advanced analysis so the
+        // AI / Risk / Market-Profile panels show live data on first render.
+        void this.refreshReferenceAnalysis();
+        this.referenceAnalysisHandle = setInterval(
+          () => void this.refreshReferenceAnalysis(),
+          15_000,
+        );
+        resolve(this.port);
+      });
     });
   }
 
