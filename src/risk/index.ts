@@ -441,7 +441,7 @@ export class RiskManager {
   }
 
   openPosition(record: TradeRecord): void {
-    if (this.openPositions.length >= this.config.maxOpenPositions) {
+    if (this.config.maxOpenPositions > 0 && this.openPositions.length >= this.config.maxOpenPositions) {
       logger.warn('Open position rejected — max open positions reached', {
         symbol: record.symbol,
         max: this.config.maxOpenPositions,
@@ -578,7 +578,7 @@ export class RiskManager {
 
     const allocated = this.allocatedCapital(balance);
 
-    if (this.openPositions.length >= this.config.maxOpenPositions) {
+    if (this.config.maxOpenPositions > 0 && this.openPositions.length >= this.config.maxOpenPositions) {
       return {
         allowed: false,
         reason: `max open positions (${this.config.maxOpenPositions}) reached`,
@@ -801,7 +801,7 @@ export class RiskManager {
   }
 
   private checkMaxOpenPositions(): RiskEvaluation {
-    if (this.openPositions.length >= this.config.maxOpenPositions) {
+    if (this.config.maxOpenPositions > 0 && this.openPositions.length >= this.config.maxOpenPositions) {
       logRiskRejection({ reason: 'max_positions_reached', signalType: '', symbol: '' });
       return {
         approved: false,
