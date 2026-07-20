@@ -59,9 +59,38 @@ import { PositionScaler } from './position/scaler';
 import { PerformanceAnalyticsService } from './analytics/performance';
 import { HealthCheck } from './health';
 import { runAdvancedAnalysis, computeConfidenceScore } from './analysis';
+import * as http from 'http';
 
 const MAX_CONCURRENT_SCANS = 5;
 const SCAN_INTERVAL_MS = 5_000;
+
+/**
+ * Lightweight HTTP health server for platform healthchecks (e.g. Railway's
+ * `healthcheckPath: /health`). Runs on the Node event loop and never blocks
+ * the trading logic. Listens on `process.env.PORT` (Railway-provided) or 8080.
+ * Only the `/health` route is served; everything else returns 404.
+ */
+function startHealthServer(health: HealthCheck): http.Server {
+  const server = http.createServer((req, res) => {
+    if (req.url === '/health') {
+      const status = health.getStatus();
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ status: 'ok', uptime: status.uptime, memoryMB: status.memoryMB }));
+    } else {
+      res.writeHead(404, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ status: 'not_found' }));
+    }
+  });
+
+  const port = Number(process.env.PORT) || 8080;
+  server.listen(port, () => {
+    logger.info('Health server listening', { port, path: '/health' });
+  });
+  server.on('error', (err) => {
+    logger.error('Health server error', { error: (err as Error).message });
+  });
+  return server;
+}
 
 async function main() {
   const config = loadConfig();
@@ -815,6 +844,7 @@ async function main() {
   await alphaPulse.start();
   learningEngine.start();
   healthCheck.start();
+  startHealthServer(healthCheck);
   dashboard.start();
   positionMonitor.start();
 
