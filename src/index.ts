@@ -460,6 +460,16 @@ async function main() {
 
   // --- Event Handlers --------------------------------------------------------
   const rt = dashboard.getRealtime();
+
+  // Subscribe to private WS channels so the bot itself receives order-fill
+  // notifications (including reduce-only StopLoss/TakeProfit fills). Without
+  // the `order` topic, the `sl_tp_hit` handler never fires and real SL/TP
+  // closes are mislabeled as `manual_close` with zero PnL.
+  rt.subscribePositions();
+  rt.subscribeWallet();
+  rt.subscribeExecution();
+  rt.subscribeOrder();
+
   rt.on('ticker', (t: any) => {
     const sym = t.symbol || '';
     const norm = normalizeSymbol(sym);
@@ -1145,7 +1155,9 @@ async function main() {
           stopLoss: riskResult.approvedSignal?.stopLoss?.toFixed(2),
           takeProfit: riskResult.approvedSignal?.takeProfit?.toFixed(2),
           riskAmount: riskResult.approvedSignal?.riskAmount?.toFixed(4),
-          capitalAvailable: portfolioBalance?.availableBalance?.toFixed(2),
+          capitalAvailable: portfolioBalance
+            ? (portfolioBalance.totalEquity * (riskConfig.capitalAllocationPercent / 100)).toFixed(2)
+            : undefined,
           capitalTotal: portfolioBalance?.totalEquity?.toFixed(2),
           riskManagerStatus: riskManager.getStatus(),
         });

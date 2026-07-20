@@ -71,6 +71,7 @@ export function recalculateStopLoss(
 
 export interface RiskStatus {
   halted: boolean;
+  haltReason: 'consecutive_losses' | 'max_drawdown' | 'kill_switch' | null;
   consecutiveLosses: number;
   dailyPnl: number;
   openPositions: number;
@@ -115,6 +116,9 @@ export class RiskManager {
   private currentDay: string = '';
   private consecutiveLosses = 0;
   private halted = false;
+  /** Human-readable cause of the current halt, so rejection messages are accurate
+   *  (e.g. "consecutive losses" vs "max drawdown"). Null when not halted. */
+  private haltReason: 'consecutive_losses' | 'max_drawdown' | 'kill_switch' | null = null;
   private resumeDay: string | null = null;
   /** Entries (new positions) taken today — capped by maxTradesPerDay. */
   private tradesToday = 0;
@@ -163,6 +167,7 @@ export class RiskManager {
     this.killSwitchEngaged = true;
     this.openPositions = [];
     this.halted = true;
+    this.haltReason = 'kill_switch';
     this.feed.push(
       'RISK',
       '🛑 EMERGENCY KILL SWITCH ENGAGED — all positions cleared, trading halted',
@@ -173,12 +178,38 @@ export class RiskManager {
   disengageKillSwitch(): void {
     this.killSwitchEngaged = false;
     this.halted = false;
+    this.haltReason = null;
+    this.resumeDay = null;
     this.feed.push('RISK', '✅ Kill switch disengaged — trading resumed');
     logger.info('Kill switch disengaged');
   }
 
   isKillSwitchEngaged(): boolean {
     return this.killSwitchEngaged;
+  }
+
+  /**
+   * Builds an accurate, user-facing description of the current halt, including
+   * the reason and — for recoverable halts — when trading will resume. This
+   * replaces the previous message that always blamed "consecutive losses" even
+   * when the halt was triggered by the max-drawdown guard, which made the root
+   * cause impossible to diagnose.
+   */
+  private haltMessage(): string {
+    const resume =
+      this.resumeDay !== null
+        ? `resumes ${this.resumeDay} (UTC)`
+        : 'manual reset or next UTC day required';
+    switch (this.haltReason) {
+      case 'consecutive_losses':
+        return `trading halted after ${this.consecutiveLosses} consecutive losses (${resume})`;
+      case 'max_drawdown':
+        return `trading halted — max drawdown ${(this.currentDrawdown * 100).toFixed(1)}% breached ${(this.config.maxDrawdownPercent * 100).toFixed(1)}% limit (${resume})`;
+      case 'kill_switch':
+        return 'trading halted — emergency kill switch engaged (manual reset required)';
+      default:
+        return `trading halted (${resume})`;
+    }
   }
 
   async evaluate(
@@ -203,7 +234,7 @@ export class RiskManager {
     this.checkDayReset();
 
     if (this.halted) {
-      const reason = `trading halted after ${this.consecutiveLosses} consecutive losses (resumes ${this.resumeDay})`;
+      const reason = this.haltMessage();
       this.feed.push('RISK', `❌ Risk manager REJECTED — ${reason}`, signal.symbol);
       logRiskRejection({ reason: 'halted', signalType: signal.type, symbol: signal.symbol });
       return { approved: false, reason };
@@ -541,7 +572,7 @@ export class RiskManager {
     if (this.halted) {
       return {
         allowed: false,
-        reason: `trading halted after ${this.consecutiveLosses} consecutive losses (resumes ${this.resumeDay})`,
+        reason: this.haltMessage(),
       };
     }
 
@@ -675,6 +706,7 @@ export class RiskManager {
   getStatus(): RiskStatus {
     return {
       halted: this.halted,
+      haltReason: this.haltReason,
       consecutiveLosses: this.consecutiveLosses,
       dailyPnl: this.dailyPnl,
       openPositions: this.openPositions.length,
@@ -713,6 +745,7 @@ export class RiskManager {
     this.losingTradesToday += 1;
     if (this.consecutiveLosses >= this.config.haltAfterConsecutiveLosses) {
       this.halted = true;
+      this.haltReason = 'consecutive_losses';
       if (this.config.haltUntilNextUtcDay) {
         this.resumeDay = this.nextUtcDay();
       }
@@ -849,19 +882,40 @@ export class RiskManager {
     if (this.currentDrawdown > this.config.maxDrawdownPercent) {
       if (this.config.autoPauseEnabled && !this.halted) {
         this.halted = true;
+        this.haltReason = 'max_drawdown';
+        // Resume only once drawdown recovers below the limit, OR at the next UTC
+        // day as a hard backstop. Previously no resume time was set, so a drawdown
+        // halt blocked trading permanently until midnight with "resumes null".
+        this.resumeDay = this.nextUtcDay();
         this.feed.push(
           'RISK',
-          `🛑 AUTO-PAUSE: max drawdown ${(this.currentDrawdown * 100).toFixed(1)}% exceeded limit ${(this.config.maxDrawdownPercent * 100).toFixed(1)}% — trading paused`,
+          `🛑 AUTO-PAUSE: max drawdown ${(this.currentDrawdown * 100).toFixed(1)}% exceeded limit ${(this.config.maxDrawdownPercent * 100).toFixed(1)}% — trading paused (resumes ${this.resumeDay} UTC or when drawdown recovers)`,
         );
         logger.warn('Trading auto-paused due to max drawdown breach', {
           drawdown: this.currentDrawdown,
           limit: this.config.maxDrawdownPercent,
+          resumeDay: this.resumeDay,
         });
       }
       return {
         approved: false,
         reason: `max drawdown ${(this.currentDrawdown * 100).toFixed(1)}% exceeded ${(this.config.maxDrawdownPercent * 100).toFixed(1)}% limit`,
       };
+    }
+    // Drawdown has recovered below the limit — lift an auto-pause so trading can
+    // resume without waiting for the next UTC day. Only auto-pauses are lifted
+    // automatically; kill-switch and consecutive-loss halts require explicit reset.
+    if (this.halted && this.haltReason === 'max_drawdown') {
+      this.halted = false;
+      this.haltReason = null;
+      this.resumeDay = null;
+      this.feed.push(
+        'RISK',
+        `✅ Max-drawdown auto-pause lifted — drawdown recovered to ${(this.currentDrawdown * 100).toFixed(1)}% (under ${(this.config.maxDrawdownPercent * 100).toFixed(1)}% limit)`,
+      );
+      logger.info('Max-drawdown auto-pause lifted — drawdown recovered', {
+        drawdown: this.currentDrawdown,
+      });
     }
     return { approved: true };
   }
@@ -1051,15 +1105,23 @@ export class RiskManager {
     try {
       const balance = await this.connector.fetchBalance();
       const parsed = RiskManager.parseBybitBalance(balance);
-      let value: number | null =
-        parsed && parsed.availableBalance > 0 ? parsed.availableBalance : null;
-      if (value === null && parsed && parsed.totalEquity > 0) {
-        value = parsed.totalEquity;
-      }
+      // Position sizing MUST be based on TOTAL account equity, not the free
+      // (available) USDT balance. Free balance collapses to a few dollars once
+      // capital is locked in open positions / margin, which made allocatedCapital
+      // ~$0.01 and every trade get rejected as "below exchange minimum". Only
+      // total equity reflects the real capital available to trade.
+      const value: number | null =
+        parsed && parsed.totalEquity > 0 ? parsed.totalEquity : null;
       if (value !== null && Number.isFinite(value)) {
-        if (value > this.peakEquity) this.peakEquity = value;
-        if (this.peakEquity > 0 && value < this.peakEquity) {
-          this.currentDrawdown = (this.peakEquity - value) / this.peakEquity;
+        // Drawdown / peak-equity MUST be measured against TOTAL account equity,
+        // not the free (available) balance. Free balance collapses whenever
+        // capital is allocated to open positions or pending orders, which caused
+        // a false ~96% drawdown (peakEquity ended up as the ~$4 free balance while
+        // total equity was ~$116k). Only total equity reflects real P&L.
+        const equity = parsed && parsed.totalEquity > 0 ? parsed.totalEquity : value;
+        if (equity > this.peakEquity) this.peakEquity = equity;
+        if (this.peakEquity > 0 && equity < this.peakEquity) {
+          this.currentDrawdown = (this.peakEquity - equity) / this.peakEquity;
         }
         this.balanceCache = { value, ts: now };
       } else {
@@ -1082,6 +1144,7 @@ export class RiskManager {
     this.dailyPnl = 0;
     this.consecutiveLosses = 0;
     this.halted = false;
+    this.haltReason = null;
     this.resumeDay = null;
     this.tradesToday = 0;
     this.losingTradesToday = 0;
