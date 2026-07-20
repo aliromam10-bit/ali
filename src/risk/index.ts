@@ -743,7 +743,10 @@ export class RiskManager {
 
     this.consecutiveLosses += 1;
     this.losingTradesToday += 1;
-    if (this.consecutiveLosses >= this.config.haltAfterConsecutiveLosses) {
+    if (
+      this.config.haltAfterConsecutiveLosses >= 1 &&
+      this.consecutiveLosses >= this.config.haltAfterConsecutiveLosses
+    ) {
       this.halted = true;
       this.haltReason = 'consecutive_losses';
       if (this.config.haltUntilNextUtcDay) {
@@ -820,7 +823,7 @@ export class RiskManager {
   }
 
   private checkMaxTradesPerDay(): RiskEvaluation {
-    if (this.tradesToday >= this.config.maxTradesPerDay) {
+    if (this.config.maxTradesPerDay > 0 && this.tradesToday >= this.config.maxTradesPerDay) {
       logRiskRejection({ reason: 'max_trades_per_day', signalType: '', symbol: '' });
       return {
         approved: false,
@@ -831,7 +834,7 @@ export class RiskManager {
   }
 
   private checkMaxLosingTradesPerDay(): RiskEvaluation {
-    if (this.losingTradesToday >= this.config.maxLosingTradesPerDay) {
+    if (this.config.maxLosingTradesPerDay > 0 && this.losingTradesToday >= this.config.maxLosingTradesPerDay) {
       logRiskRejection({ reason: 'max_losing_trades_per_day', signalType: '', symbol: '' });
       return {
         approved: false,
