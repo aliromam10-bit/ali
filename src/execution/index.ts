@@ -544,8 +544,8 @@ export class OrderExecutor {
 
     // Hard cap on total chunks to catch runaway bugs (e.g., 16.9M units of PEPE = 169k chunks).
     // Legitimate positions of any size pass through as long as they fit within the limit.
-    // At 100 units/chunk, 500 chunks supports up to 50,000 units per position.
-    const HARD_CHUNK_LIMIT = 500;
+    // At 100 units/chunk, 2000 chunks supports up to 200,000 units (~$10k at $0.05/unit).
+    const HARD_CHUNK_LIMIT = 2000;
     if (chunksNeeded > HARD_CHUNK_LIMIT) {
       logger.error('Position size too large for safe chunking', {
         total,
