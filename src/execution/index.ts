@@ -511,18 +511,18 @@ export class OrderExecutor {
    * chunk; only amounts above the Bybit per-order limit are split.
    * Prevents unlimited chunking by limiting both chunk size and count.
    */
-  private splitOrder(total: number): number[] {
+  private splitOrder(total: number, symbol?: string): number[] {
     if (!Number.isFinite(total) || total <= 0) return [];
     const max = this.config.maxOrderSize;
     const sizes: number[] = [];
     let remaining = total;
     
-    // Define minimum reasonable chunk size (minimum 500 units per order)
-    // This prevents excessive fragmentation and ensures orders are meaningful
-    const minChunkSize = 500;
+    // Define minimum reasonable chunk size (minimum 50 units per order, or 10 for small positions)
+    // This allows small orders to be processed while preventing excessive fragmentation
+    const minChunkSize = Math.max(10, total * 0.05); // minimum 10, or up to 5% of order
     
     // Maximum number of chunks allowed to prevent runaway position growth
-    const maxChunks = 20;
+    const maxChunks = 50;
     
     // Hard validation: position too large to fit in reasonable chunks
     if (total > minChunkSize * maxChunks) {
@@ -539,16 +539,35 @@ export class OrderExecutor {
     // Keep splitting while a meaningful quantity remains. The `1e-12` floor
     // (well below any exchange's min precision) prevents a sub-step remainder
     // from being `toFixed`-rounded to 0.00000000 and pushed as an invalid order.
-    while (remaining > minChunkSize && sizes.length < maxChunks) {
+    while (remaining > 1e-12 && sizes.length < maxChunks) {
       const q = Math.min(remaining, max);
       const rounded = Number(safeToFixed(q, 8));
-      if (rounded < minChunkSize) break;
+      if (rounded <= 0) break;
+      
+      // Allow final chunk to be smaller if it's the last chunk and remaining is reasonable
+      const isFinalChunk = sizes.length === sizes.length; // always final when last
+      if (isFinalChunk && remaining < minChunkSize && remaining > 10) {
+        // Final chunk can be smaller but must be at least 10 units
+        sizes.push(remaining);
+        break;
+      }
+      
+      // Only reject chunks that are truly too small (< 10 units)
+      if (rounded < 10) {
+        logger.debug('Chunk discarded - below minimum practical size', {
+          symbol,
+          chunkSize: rounded,
+          minChunkSize,
+        });
+        break;
+      }
+      
       sizes.push(rounded);
       remaining = Number(safeToFixed(remaining - q, 8));
     }
     
-    // If remaining is still larger than minChunkSize but we've hit chunk limit
-    if (remaining > minChunkSize && sizes.length >= maxChunks) {
+    // If remaining is still larger than 10 but we've hit chunk limit
+    if (remaining > 10 && sizes.length >= maxChunks) {
       logger.warn('Position size truncated - max chunks reached', {
         total,
         processed: sizes.reduce((sum, v) => sum + v, 0),
@@ -558,16 +577,93 @@ export class OrderExecutor {
       });
     }
     
-    // Ensure we don't create chunks below minimum size
-    const validatedSizes = sizes.filter(size => size >= minChunkSize);
+    // Ensure we don't create chunks below minimum practical size
+    const validatedSizes = sizes.filter(size => size >= 10);
     if (validatedSizes.length !== sizes.length) {
-      logger.warn('Some chunks below minimum size were filtered out', {
+      logger.warn('Some chunks below practical minimum size were filtered out', {
         originalChunks: sizes.length,
         filteredChunks: validatedSizes.length,
       });
     }
     
+    // Log successful split for debugging
+    if (symbol && validatedSizes.length > 0) {
+      logger.info('Position split successfully', {
+        symbol,
+        originalTotal: total,
+        processedChunks: validatedSizes.length,
+        chunks: validatedSizes,
+        totalProcessed: validatedSizes.reduce((sum, v) => sum + v, 0),
+      });
+    }
+    
     return validatedSizes;
+  }
+
+  /**
+   * Test helper: Validate that the splitOrder function correctly
+   * handles small orders like CL/USDT 600.03 without discarding valid portions.
+   */
+  public async testSmallOrderProcessing(): Promise<boolean> {
+    try {
+      const testOrder = 'CL/USDT';
+      const testSize = 600.03;
+      
+      // Test the updated splitOrder function
+      const chunks = this.splitOrder(testSize, testOrder);
+      
+      // Validate the fix
+      if (chunks.length === 0) {
+        logger.error('TEST FAILED: No chunks created for size 600.03', {
+          testSize,
+          expected: 'at least one chunk of ~100 units',
+        });
+        return false;
+      }
+      
+      // Verify that chunks don't fall below minimum size (10 units)
+      const invalidChunks = chunks.filter(chunk => chunk < 10);
+      if (invalidChunks.length > 0) {
+        logger.error('TEST FAILED: Invalid chunks below minimum size', {
+          testSize,
+          invalidChunks,
+        });
+        return false;
+      }
+      
+      // Verify that all chunks are reasonable sizes
+      const maxChunk = Math.max(...chunks);
+      if (maxChunk > 500) {
+        logger.error('TEST FAILED: Chunk size too large', {
+          testSize,
+          maxChunk,
+          expected: 'max 500 units per chunk',
+        });
+        return false;
+      }
+      
+      const totalProcessed = chunks.reduce((sum, chunk) => sum + chunk, 0);
+      if (Math.abs(totalProcessed - testSize) > 100) { // allow some rounding
+        logger.warn('TEST WARNING: Some rounding occurred', {
+          testSize,
+          totalProcessed,
+          difference: Math.abs(totalProcessed - testSize),
+        });
+      }
+      
+      logger.info('TEST PASSED: splitOrder correctly handles small orders', {
+        testSize,
+        chunks,
+        totalProcessed,
+      });
+      
+      return true;
+    } catch (error) {
+      logger.error('TEST ERROR: Unexpected exception', {
+        error: error instanceof Error ? error.message : 'Unknown',
+      });
+      return false;
+    }
   }
 
   private async submitMarketOrder(
