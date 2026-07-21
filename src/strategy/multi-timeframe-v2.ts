@@ -59,9 +59,12 @@ export class MultiTimeframeV2Strategy implements IStrategy {
       if (fresh && this.cache) {
         candlesByTf = this.cache.data;
       } else {
-        const dataModuleCandles = data.candles.length > 0
-          ? data.candles.map((c) => [c.timestamp, c.open, c.high, c.low, c.close, c.volume] as number[])
-          : null;
+        const dataModuleCandles =
+          data.candles.length > 0
+            ? data.candles.map(
+                (c) => [c.timestamp, c.open, c.high, c.low, c.close, c.volume] as number[],
+              )
+            : null;
         const timeframesToFetch = dataModuleCandles
           ? [tf.shortTimeframe, tf.lowerTimeframe, tf.middleTimeframe]
           : timeframes;

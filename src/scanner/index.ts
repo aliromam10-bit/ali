@@ -1,5 +1,5 @@
 import { type BybitConnector } from '../exchange';
-import { logger, toCanonicalSymbol } from '../utils';
+import { logger, toCanonicalSymbol, QUOTE } from '../utils';
 import { ReasoningFeed } from '../reasoning/feed';
 
 export interface MarketInfo {
@@ -101,7 +101,7 @@ export class MarketScanner {
 
       for (const [symbol, market] of Object.entries(markets)) {
         const m = market as any;
-        if (!m.active || m.quote !== 'USDT' || m.linear !== true) continue;
+        if (!m.active || m.quote !== QUOTE || m.linear !== true) continue;
         if (m.type !== 'swap' && m.type !== 'future') continue;
 
         const ticker = tickers[symbol] as any;
@@ -127,10 +127,7 @@ export class MarketScanner {
       this.allSymbols = symbols;
       this.tradableSymbols = symbols.filter(
         (m) =>
-          m.active &&
-          m.listed &&
-          m.volume24h >= this.config.minVolume24h &&
-          m.quoteAsset === 'USDT',
+          m.active && m.listed && m.volume24h >= this.config.minVolume24h && m.quoteAsset === QUOTE,
       );
 
       // Restrict to user-configured watchlist when provided
@@ -154,7 +151,7 @@ export class MarketScanner {
       });
       this.feed.push(
         'SYSTEM',
-        `📡 MarketScanner: ${this.tradableSymbols.length}/${this.allSymbols.length} tradable USDT perpetual symbols`,
+        `📡 MarketScanner: ${this.tradableSymbols.length}/${this.allSymbols.length} tradable ${QUOTE} perpetual symbols`,
       );
     } catch (err) {
       logger.error('MarketScanner: refresh failed', { error: (err as Error).message });
@@ -199,7 +196,7 @@ export class MarketScanner {
       return {
         symbol,
         baseAsset: existing?.baseAsset ?? '',
-        quoteAsset: 'USDT',
+        quoteAsset: QUOTE,
         volume24h: Number((ticker as any).quoteVolume ?? 0),
         openInterest: existing?.openInterest ?? 0,
         fundingRate: Number((ticker as any).fundingRate ?? 0),

@@ -1,7 +1,12 @@
 import type { Order } from 'ccxt';
 import { type BybitConnector } from '../exchange';
 import { type ApprovedTradeSignal } from '../risk/types';
-import { validateTakeProfit, validateStopLoss, recalculateTakeProfit, recalculateStopLoss } from '../risk';
+import {
+  validateTakeProfit,
+  validateStopLoss,
+  recalculateTakeProfit,
+  recalculateStopLoss,
+} from '../risk';
 import { logger } from '../utils';
 import { ReasoningFeed } from '../reasoning/feed';
 import { sleep } from '../utils/helpers';
@@ -117,12 +122,19 @@ export class OrderExecutor {
         );
         if (options?.stopLoss !== undefined && options?.takeProfit !== undefined) {
           const protectiveResult = await this.placeProtectiveOrders(
-            { symbol, type: side, stopLoss: options.stopLoss, takeProfit: options.takeProfit } as any,
+            {
+              symbol,
+              type: side,
+              stopLoss: options.stopLoss,
+              takeProfit: options.takeProfit,
+            } as any,
             amount,
           );
           if (!protectiveResult.slPlaced || !protectiveResult.tpPlaced) {
             logger.warn('Manual order placed but protective orders failed', {
-              symbol, side, error: protectiveResult.error,
+              symbol,
+              side,
+              error: protectiveResult.error,
             });
           }
         }
@@ -763,12 +775,7 @@ export class OrderExecutor {
     const maxAttempts = 3;
     let lastError = '';
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-      const result = await this.connector.setTradingStop(
-        signal.symbol,
-        sl,
-        tp,
-        side,
-      );
+      const result = await this.connector.setTradingStop(signal.symbol, sl, tp, side);
 
       if (result.ok) {
         logger.info('Protective orders placed', {

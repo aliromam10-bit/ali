@@ -276,7 +276,10 @@ export class MarketIntelligence {
     openInterest: Record<string, number>;
     longShortRatios: Record<string, number>;
   }> {
-    const result: { openInterest: Record<string, number>; longShortRatios: Record<string, number> } = {
+    const result: {
+      openInterest: Record<string, number>;
+      longShortRatios: Record<string, number>;
+    } = {
       openInterest: {},
       longShortRatios: {},
     };

@@ -1,5 +1,11 @@
 import { type BybitConnector } from '../exchange';
-import { type RiskManager, validateTakeProfit, validateStopLoss, recalculateTakeProfit, recalculateStopLoss } from '../risk';
+import {
+  type RiskManager,
+  validateTakeProfit,
+  validateStopLoss,
+  recalculateTakeProfit,
+  recalculateStopLoss,
+} from '../risk';
 import { type TradeRecord } from '../risk/types';
 import { logger } from '../utils';
 import { ReasoningFeed } from '../reasoning/feed';

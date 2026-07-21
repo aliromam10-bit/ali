@@ -6,17 +6,21 @@
  *   - Bare Bybit form:           BTCUSDT         (used by public WS topics)
  *   - Bybit contract form:       BTCUSDT         (used by ccxt orders / v5 API)
  *
+ * The settlement/quote coin is configurable via the SETTLE_COIN environment
+ * variable (default "USDT"). Setting SETTLE_COIN=USDC makes the bot trade
+ * USDC-margin perpetual contracts (e.g. BTC/USDC:USDC) instead of USDT ones.
  * Centralising the conversions here guarantees every module uses exactly the
  * same mapping, eliminating the divergent ad-hoc `.replace()` logic that used
  * to live in index.ts, exchange, data/detectors and portfolio.
  */
 
-export const QUOTE = 'USDT';
-export const SETTLE = ':USDT';
+const SETTLE_COIN = (process.env.SETTLE_COIN ?? 'USDT').toUpperCase();
+export const QUOTE = SETTLE_COIN;
+export const SETTLE = `:${SETTLE_COIN}`;
 
 /** Returns true when `raw` is already in canonical perpetual form (BTC/USDT:USDT). */
 export function isCanonicalSymbol(raw: string): boolean {
-  return /^[A-Z0-9]+\/USDT:USDT$/.test(raw);
+  return new RegExp(`^[A-Z0-9]+/${QUOTE}:${QUOTE}$`).test(raw);
 }
 
 /** Extracts the base asset (e.g. "BTC") from any supported symbol spelling. */

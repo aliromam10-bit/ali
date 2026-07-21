@@ -12,7 +12,7 @@ import { type OrderExecutor } from '../execution';
 import { TradeGuard } from '../trade/guard';
 import { type TradeSignal, type StrategyAuditRecord } from '../strategy/types';
 import { type ManipulationReport, type RawCandle } from '../data/types';
-import { logger, computeVwap } from '../utils';
+import { logger, computeVwap, QUOTE } from '../utils';
 import { ReasoningFeed } from '../reasoning/feed';
 import { type FeedMessage } from '../reasoning/types';
 import { BybitRealtime } from '../data/realtime';
@@ -347,13 +347,25 @@ export class DashboardServer {
     this.executionPanel.lastSignal = `${signal.type} ${signal.symbol} @ ${signal.confidence.toFixed(2)}`;
   }
 
-  recordExecutionFill(side: string, amount: number, symbol: string, result: string, startTime: number): void {
+  recordExecutionFill(
+    side: string,
+    amount: number,
+    symbol: string,
+    result: string,
+    startTime: number,
+  ): void {
     this.executionPanel.lastOrder = `${side} ${amount} ${symbol}`;
     this.executionPanel.executionResult = result;
     this.executionPanel.executionTime = Date.now() - startTime;
   }
 
-  recordExecutionError(side: string, amount: number, symbol: string, error: string, startTime: number): void {
+  recordExecutionError(
+    side: string,
+    amount: number,
+    symbol: string,
+    error: string,
+    startTime: number,
+  ): void {
     this.executionPanel.lastOrder = `${side} ${amount} ${symbol}`;
     this.executionPanel.executionResult = `error: ${error}`;
     this.executionPanel.executionTime = Date.now() - startTime;
@@ -484,7 +496,10 @@ export class DashboardServer {
       };
     } catch (err) {
       logger.warn('refreshReferenceAnalysis failed', { error: (err as Error).message });
-      ReasoningFeed.getInstance().push('SYSTEM', `⚠️ Risk analysis fetch failed: ${(err as Error).message}`);
+      ReasoningFeed.getInstance().push(
+        'SYSTEM',
+        `⚠️ Risk analysis fetch failed: ${(err as Error).message}`,
+      );
     }
   }
 
@@ -492,7 +507,11 @@ export class DashboardServer {
     return new Promise<number>((resolve, reject) => {
       const onError = (err: NodeJS.ErrnoException): void => {
         this.closeServer();
-        logger.error('Dashboard failed to start', { error: err.message, code: err.code, port: this.port });
+        logger.error('Dashboard failed to start', {
+          error: err.message,
+          code: err.code,
+          port: this.port,
+        });
         // On platforms like Railway the bot MUST own $PORT exclusively. A bind
         // failure is fatal — do not fall through to other ports (that silently
         // orphans the WebSocket server and blanks every dashboard widget).
@@ -593,11 +612,12 @@ export class DashboardServer {
       logger.info('Wallet update', { totalEquity: wallet.totalEquity });
     });
     this.realtime.connect();
-    this.realtime.subscribeTicker('BTCUSDT');
+    const chartSymbol = `BTC${QUOTE}`;
+    this.realtime.subscribeTicker(chartSymbol);
     ['1', '3', '5', '15', '30', '60', '240', 'D'].forEach((tf) =>
-      this.realtime.subscribeKline('BTCUSDT', tf),
+      this.realtime.subscribeKline(chartSymbol, tf),
     );
-    this.realtime.subscribeTrades('BTCUSDT');
+    this.realtime.subscribeTrades(chartSymbol);
     this.realtime.subscribePositions();
     this.realtime.subscribeWallet();
     this.realtime.subscribeExecution();
@@ -907,7 +927,6 @@ export class DashboardServer {
     const mark = tk?.markPrice || 0;
     const idx = tk?.indexPrice || 0;
     const funding = tk?.fundingRate || 0;
-    const vol24h = tk?.volume24h || 0;
     const bid = tk?.bid1 || 0;
     const ask = tk?.ask1 || 0;
     const spread = ask - bid;
@@ -1216,7 +1235,7 @@ export class DashboardServer {
     const tradeSide = side === 'SELL' ? 'SELL' : 'BUY';
     const tradeType = type || 'market';
     const tradeAmount = Number(amount);
-    const symbol = 'BTC/USDT:USDT';
+    const symbol = `BTC/${QUOTE}:${QUOTE}`;
     logger.info('ORDER REQUEST (one-click)', {
       side: tradeSide,
       amount: tradeAmount,

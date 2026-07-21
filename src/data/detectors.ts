@@ -7,7 +7,7 @@ import {
   type OrderBookLevel,
 } from './types';
 import { type TradingConfig } from '../config/trading';
-import { logger, logManipulation, baseFromSymbol } from '../utils';
+import { logger, logManipulation, baseFromSymbol, QUOTE } from '../utils';
 import { ReasoningFeed } from '../reasoning/feed';
 import ccxt, { type Exchange } from 'ccxt';
 
@@ -485,7 +485,7 @@ export async function detectFundingRateSpike(
       }
       exchangeCache.set('bybit_funding', exchange);
     }
-    const mainSymbol = baseFromSymbol(symbol) + 'USDT';
+    const mainSymbol = baseFromSymbol(symbol) + QUOTE;
     const cacheKey = symbol;
     const cached = fundingCache.get(cacheKey);
     if (cached && Date.now() - cached.ts < FUNDING_CACHE_TTL_MS) {

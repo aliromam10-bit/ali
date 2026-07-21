@@ -1634,7 +1634,7 @@ function renderScaler(s){
   }
   el.innerHTML = s.open.map(p => `
     <div class="stat-row">
-      <span class="stat-label">${p.symbol.replace('/USDT:USDT','')}</span>
+      <span class="stat-label">${p.symbol.replace(/\/[A-Z]+:[A-Z]+/,'').replace('/:USDC','').replace('/:USDT','')}</span>
       <span class="stat-value">${p.scaleIns}/2 scale-ins</span>
     </div>
   `).join('');
@@ -1813,7 +1813,7 @@ function renderScanner(d){
   const opps = scanner.topOpportunities || [];
   document.getElementById('scannerOpportunities').innerHTML = opps.length ? opps.map(s => `
     <div class="stat-row">
-      <span class="stat-label">${s.symbol.replace('/USDT:USDT','')}</span>
+      <span class="stat-label">${s.symbol.replace(/\/[A-Z]+:[A-Z]+/,'').replace('/:USDC','').replace('/:USDT','')}</span>
       <span class="stat-value green">${s.confidence.toFixed(0)}%</span>
       <span style="font-size:10px;color:var(--text-muted)">$${fmt(s.price)}</span>
     </div>
@@ -1822,7 +1822,7 @@ function renderScanner(d){
   const topVol = scanner.topVolume || [];
   document.getElementById('scannerVolume').innerHTML = topVol.length ? topVol.map(s => `
     <div class="stat-row">
-      <span class="stat-label">${s.symbol.replace('/USDT:USDT','')}</span>
+      <span class="stat-label">${s.symbol.replace(/\/[A-Z]+:[A-Z]+/,'').replace('/:USDC','').replace('/:USDT','')}</span>
       <span class="stat-value">$${fmt(s.volume24h)}</span>
       <span class="stat-value ${s.change24h >= 0 ? 'green' : 'red'}">${(s.change24h).toFixed(2)}%</span>
     </div>
@@ -1831,7 +1831,7 @@ function renderScanner(d){
   const multi = d.multiSymbolAnalysis || [];
   document.getElementById('scannerConfidence').innerHTML = multi.length ? multi.sort((a,b) => b.confidence - a.confidence).slice(0,15).map(s => `
     <div class="stat-row">
-      <span class="stat-label">${s.symbol.replace('/USDT:USDT','')}</span>
+      <span class="stat-label">${s.symbol.replace(/\/[A-Z]+:[A-Z]+/,'').replace('/:USDC','').replace('/:USDT','')}</span>
       <span class="stat-value ${s.confidence >= 60 ? 'green' : s.confidence >= 40 ? 'yellow' : 'red'}">${s.confidence.toFixed(0)}%</span>
       <span style="font-size:10px;color:var(--text-muted)">$${fmt(s.price)}</span>
     </div>

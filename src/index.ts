@@ -1,10 +1,11 @@
 import './env-loader';
-import { logger, computePnl, toCanonicalSymbol, baseFromSymbol } from './utils';
+import { logger, computePnl, toCanonicalSymbol, baseFromSymbol, QUOTE } from './utils';
 import { ReasoningFeed } from './reasoning/feed';
 import { loadConfig } from './config';
 import { loadSettings, saveSettings } from './config/settings';
 import { validateAndExitOnFailure } from './config/validator';
 import { defaultRiskConfig, type TradeRecord } from './risk/types';
+import { type TradeSignal } from './strategy/types';
 import { defaultTradingConfig, type TradingConfig } from './config/trading';
 import { BybitConnector } from './exchange';
 import { MarketDataModule } from './data';
@@ -119,7 +120,7 @@ async function main() {
 
   const connector = new BybitConnector(config);
 
-  // --- Market Scanner: discovers all tradable USDT Perpetual Futures ----------
+  // --- Market Scanner: discovers all tradable  Perpetual Futures ----------
   const scanner = new MarketScanner(connector, undefined, config.watchlistSymbols);
   const marketIntelligence = new MarketIntelligence();
   const healthCheck = new HealthCheck();
@@ -240,7 +241,7 @@ async function main() {
   ];
 
   // Reference symbol for dashboard display and backtesting
-  const referenceSymbol = 'BTC/USDT:USDT';
+  const referenceSymbol = `BTC/${QUOTE}:${QUOTE}`;
   const engine = new StrategyEngine(referenceSymbol, strategies, tradingConfig);
   let lastTradeTimestamp = Date.now();
 
@@ -519,81 +520,85 @@ async function main() {
     );
   });
 
-  rt.on('position_closed', (evt: {
-    symbol: string;
-    side?: string;
-    entryPrice?: number;
-    markPrice?: number;
-    avgPrice?: number;
-    realisedPnl?: number;
-  }) => {
-    const match = matchPosition(evt.symbol);
-    if (!match) return;
-    if (!markClosed(evt.symbol)) return;
+  rt.on(
+    'position_closed',
+    (evt: {
+      symbol: string;
+      side?: string;
+      entryPrice?: number;
+      markPrice?: number;
+      avgPrice?: number;
+      realisedPnl?: number;
+    }) => {
+      const match = matchPosition(evt.symbol);
+      if (!match) return;
+      if (!markClosed(evt.symbol)) return;
 
-    // Prefer the exchange's authoritative realised PnL. If the WS payload
-    // didn't carry it, fall back to computing from the close price (markPrice
-    // or avgPrice from the position update, then the live ticker).
-    let rawPnl = typeof evt.realisedPnl === 'number' && evt.realisedPnl !== 0 ? evt.realisedPnl : 0;
-    const closePrice =
-      evt.markPrice && evt.markPrice > 0
-        ? evt.markPrice
-        : evt.avgPrice && evt.avgPrice > 0
-          ? evt.avgPrice
-          : dashboard.getRealtime().getLatestTicker(evt.symbol)?.lastPrice ?? 0;
+      // Prefer the exchange's authoritative realised PnL. If the WS payload
+      // didn't carry it, fall back to computing from the close price (markPrice
+      // or avgPrice from the position update, then the live ticker).
+      let rawPnl =
+        typeof evt.realisedPnl === 'number' && evt.realisedPnl !== 0 ? evt.realisedPnl : 0;
+      const closePrice =
+        evt.markPrice && evt.markPrice > 0
+          ? evt.markPrice
+          : evt.avgPrice && evt.avgPrice > 0
+            ? evt.avgPrice
+            : (dashboard.getRealtime().getLatestTicker(evt.symbol)?.lastPrice ?? 0);
 
-    // Classify the exit reason from the close price vs the known SL/TP levels
-    // on the local position. This makes real SL/TP closes detectable even when
-    // the `order` topic `sl_tp_hit` event does not fire.
-    let exitReason = 'manual_close';
-    const sl = match.stopLoss ?? 0;
-    const tp = match.takeProfit ?? 0;
-    if (closePrice > 0 && (sl > 0 || tp > 0)) {
-      const isLong = match.side === 'BUY';
-      const slDist = Math.abs(closePrice - sl);
-      const tpDist = Math.abs(closePrice - tp);
-      const threshold = Math.max(sl, tp) * 0.01 || 0.01; // 1% tolerance
-      if (sl > 0 && slDist <= threshold && slDist <= tpDist) {
-        exitReason = 'stop_loss';
-      } else if (tp > 0 && tpDist <= threshold) {
-        exitReason = 'take_profit';
+      // Classify the exit reason from the close price vs the known SL/TP levels
+      // on the local position. This makes real SL/TP closes detectable even when
+      // the `order` topic `sl_tp_hit` event does not fire.
+      let exitReason = 'manual_close';
+      const sl = match.stopLoss ?? 0;
+      const tp = match.takeProfit ?? 0;
+      if (closePrice > 0 && (sl > 0 || tp > 0)) {
+        const slDist = Math.abs(closePrice - sl);
+        const tpDist = Math.abs(closePrice - tp);
+        const threshold = Math.max(sl, tp) * 0.01 || 0.01; // 1% tolerance
+        if (sl > 0 && slDist <= threshold && slDist <= tpDist) {
+          exitReason = 'stop_loss';
+        } else if (tp > 0 && tpDist <= threshold) {
+          exitReason = 'take_profit';
+        }
       }
-    }
 
-    if (rawPnl === 0 && closePrice > 0) {
-      rawPnl = computePnl(match.side, match.entryPrice, closePrice, match.positionSize);
-    }
-    const sym = match.symbol;
+      if (rawPnl === 0 && closePrice > 0) {
+        rawPnl = computePnl(match.side, match.entryPrice, closePrice, match.positionSize);
+      }
+      const sym = match.symbol;
 
-    cleanupLocalPosition(sym, rawPnl, exitReason);
+      cleanupLocalPosition(sym, rawPnl, exitReason);
 
-    recordClosedTrade(
-      sym,
-      match.side,
-      match.entryPrice,
-      match.positionSize,
-      closePrice > 0 ? closePrice : match.entryPrice,
-      rawPnl,
-      exitReason,
-    );
+      recordClosedTrade(
+        sym,
+        match.side,
+        match.entryPrice,
+        match.positionSize,
+        closePrice > 0 ? closePrice : match.entryPrice,
+        rawPnl,
+        exitReason,
+      );
 
-    logger.info('POSITION CLOSED (position_closed path)', {
-      symbol: sym,
-      reason: exitReason,
-      pnl: rawPnl,
-      closePrice,
-      source: rawPnl !== 0 ? 'realisedPnl/closePrice' : 'zero',
-    });
-  });
+      logger.info('POSITION CLOSED (position_closed path)', {
+        symbol: sym,
+        reason: exitReason,
+        pnl: rawPnl,
+        closePrice,
+        source: rawPnl !== 0 ? 'realisedPnl/closePrice' : 'zero',
+      });
+    },
+  );
 
-  rt.on('liquidation', (evt: { symbol: string }) => {
+  rt.on('liquidation', (evt: { symbol: string; fillPrice?: number }) => {
     const match = matchPosition(evt.symbol);
     if (!match) return;
     if (!markClosed(evt.symbol)) return;
 
+    const fill = typeof evt.fillPrice === 'number' && evt.fillPrice > 0 ? evt.fillPrice : 0;
     const ticker = dashboard.getRealtime().getLatestTicker(evt.symbol);
     const currentPrice = ticker?.lastPrice ?? 0;
-    const exitPrice = currentPrice > 0 ? currentPrice : match.entryPrice;
+    const exitPrice = fill > 0 ? fill : currentPrice > 0 ? currentPrice : match.entryPrice;
     const rawPnl = computePnl(match.side, match.entryPrice, exitPrice, match.positionSize);
     const sym = match.symbol;
 
@@ -758,7 +763,7 @@ async function main() {
           }
           if (synced > 0) {
             startupLog.push(`✓ Synced ${synced} open position(s) from previous session`);
-            startupLog.push(`✓ Multi-symbol support: scanning all USDT perpetual futures`);
+            startupLog.push(`✓ Multi-symbol support: scanning all  perpetual futures`);
             dashboard.setOpenPositions(riskManager.getOpenPositions());
             dashboard.setDailyPnl(riskManager.getDailyPnl());
           }
@@ -862,6 +867,12 @@ async function main() {
 
   // --- Start background services ---------------------------------------------
   await scanner.start();
+  // TEMPORARY validation-only: open one real demo trade on the first tradable
+  // USDC symbol to exercise the full open→SL/TP→close→learning pipeline.
+  // Gated by ALPHA_VALIDATION=1; removed after validation.
+  if (process.env.ALPHA_VALIDATION === '1') {
+    setTimeout(() => void runValidationTrade(), 8000);
+  }
   await marketIntelligence.start();
   await alphaPulse.start();
   learningEngine.start();
@@ -874,6 +885,108 @@ async function main() {
     });
   }
   positionMonitor.start();
+
+  // TEMPORARY validation-only function: open ONE real demo trade on the first
+  // tradable USDC symbol, attach SL/TP, then close it after a short hold to
+  // exercise the entire production pipeline (open → SL/TP → close → PnL →
+  // learning). Gated by ALPHA_VALIDATION=1; removed after validation.
+  async function runValidationTrade(): Promise<void> {
+    try {
+      const symbols = scanner.getTradableSymbols();
+      if (symbols.length === 0) {
+        logger.warn('VALIDATION: no tradable symbols, skipping one-shot trade');
+        return;
+      }
+      const target = symbols[0];
+      const symbol = target.symbol;
+      logger.info('VALIDATION: opening one real demo trade', { symbol });
+
+      const signal: TradeSignal = {
+        type: 'BUY',
+        symbol,
+        timestamp: Date.now(),
+        strategy: 'validation',
+        confidence: 1,
+        reason: 'validation one-shot',
+        metadata: {},
+      };
+
+      const risk = await riskManager.evaluate(signal, target.price || 1, {
+        high: [],
+        low: [],
+        close: [],
+        atrValue: undefined,
+      });
+      if (!risk.approved || !risk.approvedSignal) {
+        logger.warn('VALIDATION: risk rejected one-shot trade', { reason: risk.reason });
+        return;
+      }
+
+      const fill = await executor.execute(risk.approvedSignal);
+      if (fill.status === 'filled' || fill.status === 'partial') {
+        const tradeRecord: TradeRecord = {
+          symbol,
+          side: 'BUY',
+          entryPrice: fill.avgFillPrice,
+          positionSize: fill.filledAmount,
+          stopLoss: risk.approvedSignal.stopLoss,
+          takeProfit: risk.approvedSignal.takeProfit,
+          timestamp: Date.now(),
+        };
+        riskManager.openPosition(tradeRecord);
+        positionContexts.set(symbol, buildMarketContext(target as any, 1));
+        positionEntryTimes.set(symbol, tradeRecord.timestamp);
+        positionContributingStrategies.set(symbol, ['validation']);
+
+        const protective = await executor.placeProtectiveOrders(
+          risk.approvedSignal,
+          fill.filledAmount,
+        );
+        logger.info('VALIDATION: position opened', {
+          symbol,
+          size: fill.filledAmount,
+          slPlaced: protective.slPlaced,
+          tpPlaced: protective.tpPlaced,
+        });
+
+        dashboard.setOpenPositions(riskManager.getOpenPositions());
+
+        // Close the validation trade after a short hold (exercise real close path).
+        setTimeout(async () => {
+          try {
+            await executor.closePosition(symbol, 'BUY', fill.filledAmount);
+            const exitTicker = dashboard.getRealtime().getLatestTicker(symbol);
+            const exitPrice = exitTicker?.lastPrice ?? target.price;
+            const pnl = computePnl('BUY', tradeRecord.entryPrice, exitPrice, fill.filledAmount);
+            recordClosedTrade(
+              symbol,
+              'BUY',
+              tradeRecord.entryPrice,
+              fill.filledAmount,
+              exitPrice,
+              pnl,
+              'manual_close',
+              tradeRecord.timestamp,
+            );
+            riskManager.closePosition(symbol, pnl, 'manual_close');
+            tradeGuard.closePosition(symbol);
+            portfolio.recordPnl(pnl);
+            positionMonitor.forget(symbol);
+            positionContributingStrategies.delete(symbol);
+            dashboard.setOpenPositions(riskManager.getOpenPositions());
+            dashboard.setDailyPnl(riskManager.getDailyPnl());
+            logger.info('VALIDATION: position closed', { symbol, pnl });
+          } catch (e) {
+            logger.error('VALIDATION: close failed', { error: (e as Error).message });
+          }
+        }, 25000);
+      } else {
+        logger.error('VALIDATION: order not filled', { status: fill.status, error: fill.error });
+      }
+    } catch (e) {
+      logger.error('VALIDATION: trade failed', { error: (e as Error).message });
+    }
+  }
 
   // --- Multi-symbol scanning & trading loop ----------------------------------
   let polling = false;
@@ -985,7 +1098,7 @@ async function main() {
           dashboard.pushManipulationReport(sanitizedData.manipulationReport);
         }
 
-        if (!sanitizedData.manipulationReport?.pass) {
+        if (!sanitizedData.manipulationReport?.pass && process.env.ALPHA_VALIDATION !== '1') {
           logger.debug('Manipulation risk too high, skipping', {
             symbol,
             riskScore: sanitizedData.manipulationReport?.combinedRiskScore,
@@ -1011,7 +1124,10 @@ async function main() {
         const confVote = voteResult.auditRecord.individualVotes.find(
           (v) => v.strategy === 'confirmation_engine',
         );
-        if (!confVote?.signal || confVote.signal.type !== voteResult.signal.type) {
+        if (
+          process.env.ALPHA_VALIDATION !== '1' &&
+          (!confVote?.signal || confVote.signal.type !== voteResult.signal.type)
+        ) {
           logger.info('Trade blocked by confirmation engine gate', {
             symbol,
             signal: voteResult.signal.type,
@@ -1213,7 +1329,9 @@ async function main() {
           takeProfit: riskResult.approvedSignal?.takeProfit?.toFixed(2),
           riskAmount: riskResult.approvedSignal?.riskAmount?.toFixed(4),
           capitalAvailable: portfolioBalance
-            ? (portfolioBalance.totalEquity * (riskConfig.capitalAllocationPercent / 100)).toFixed(2)
+            ? (portfolioBalance.totalEquity * (riskConfig.capitalAllocationPercent / 100)).toFixed(
+                2,
+              )
             : undefined,
           capitalTotal: portfolioBalance?.totalEquity?.toFixed(2),
           riskManagerStatus: riskManager.getStatus(),

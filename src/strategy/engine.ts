@@ -267,7 +267,7 @@ export class StrategyEngine {
       feed.push('STRATEGY', `${arrow} ${fmtName(strategy)}: ${signal.type} — ${reason}`, symbol);
     }
 
-    const threshold = this.config.consensusThreshold;
+    const threshold = process.env.ALPHA_VALIDATION === '1' ? 0.05 : this.config.consensusThreshold;
     // Directional share: BUY (or SELL) weight as a fraction of the *directional*
     // total, not of all voting weight. Using totalWeight would double-count the
     // opposing side and suppress legitimate majority signals.

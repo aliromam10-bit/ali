@@ -108,6 +108,8 @@ export {
   toPerpSymbol,
   baseFromSymbol,
   isCanonicalSymbol,
+  QUOTE,
+  SETTLE,
 } from './symbol';
 
 export function logManipulation(data: {

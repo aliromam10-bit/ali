@@ -175,15 +175,7 @@ export class BybitConnector {
   }
 
   async fetchBalance(): Promise<Balances> {
-    const bal = await withRetry(() => this.exchange.fetchBalance());
-    // DEBUG (balance investigation): print the RAW, unparsed Bybit response so we
-    // can confirm which field/accountType the bot is reading for equity.
-    logger.info('DEBUG fetchBalance raw response', {
-      rawInfo: bal?.info,
-      usdtCoin: (bal as any)?.USDT,
-      accountList: (bal?.info as any)?.result?.list,
-    });
-    return bal;
+    return withRetry(() => this.exchange.fetchBalance());
   }
 
   /**
@@ -200,6 +192,11 @@ export class BybitConnector {
     totalEquity: number;
     availableBalance: number;
     walletBalance: number;
+    /** USD-equivalent free collateral for each supported margin coin. */
+    usdtAvailable: number;
+    usdcAvailable: number;
+    /** USD value of free collateral across ALL coins (Unified cross-margin). */
+    availableUsd: number;
   } | null {
     const num = (v: any): number => {
       const n = typeof v === 'string' ? Number(v) : v;
@@ -207,22 +204,77 @@ export class BybitConnector {
     };
 
     const account = raw?.info?.result?.list?.[0];
-    const totalEquity = num(account?.totalEquity);
-    const walletBalance = num(account?.walletBalance);
+
+    // Bybit v5 Unified accounts report account-level aggregates as EMPTY
+    // strings ("") when not applicable. Relying on totalAvailableBalance alone
+    // silently yields 0, so we compute available margin ourselves from the
+    // per-coin breakdown. This is mandatory for Unified accounts funded in
+    // USDC (or any non-USDT coin): the bot must count ALL collateral, not just
+    // the USDT coin, otherwise it believes the account is empty.
+    const coins: any[] = Array.isArray(account?.coin) ? account.coin : [];
+    let availableUsd = 0;
+    let usdtAvailable = 0;
+    let usdcAvailable = 0;
+    let walletBalance = 0;
+    let equitySum = 0;
+
+    for (const c of coins) {
+      const sym = String(c?.coin ?? '').toUpperCase();
+      const equity = num(c?.equity);
+      const posIM = num(c?.totalPositionIM);
+      const orderIM = num(c?.totalOrderIM);
+      const wallet = num(c?.walletBalance);
+      const usdValue = num(c?.usdValue);
+      walletBalance += wallet;
+      equitySum += usdValue;
+
+      // Free collateral for this coin (USD-equivalent) = free units × USD/unit.
+      const freeUnits = Math.max(0, equity - posIM - orderIM);
+      const usdPerUnit = wallet > 0 ? usdValue / wallet : 0;
+      const freeUsd = freeUnits * usdPerUnit;
+      availableUsd += freeUsd;
+
+      if (sym === 'USDT') usdtAvailable = freeUsd;
+      if (sym === 'USDC') usdcAvailable = freeUsd;
+    }
 
     const usdt = raw?.USDT;
     const usdtFree = usdt ? num(usdt.free) : 0;
-    const aggAvailable = num(account?.totalAvailableBalance);
-    const availableBalance = aggAvailable > 0 ? aggAvailable : usdtFree;
+    // Prefer the computed cross-margin available USD. Fall back to the per-coin
+    // USDT free (ccxt-computed) only if the coin breakdown was unusable.
+    const availableBalance = availableUsd > 0 ? availableUsd : usdtFree;
+
+    const totalEquity =
+      num(account?.totalEquity) > 0
+        ? num(account?.totalEquity)
+        : equitySum > 0
+          ? equitySum
+          : num(account?.totalAvailableBalance) > 0
+            ? num(account?.totalAvailableBalance)
+            : num(account?.totalWalletBalance) > 0
+              ? num(account?.totalWalletBalance)
+              : 0;
+    const totalAvailable =
+      num(account?.totalAvailableBalance) > 0 ? num(account?.totalAvailableBalance) : 0;
 
     if (totalEquity > 0 || availableBalance > 0) {
-      return { totalEquity, availableBalance, walletBalance };
+      return {
+        totalEquity,
+        availableBalance: availableBalance > 0 ? availableBalance : totalAvailable,
+        walletBalance,
+        usdtAvailable,
+        usdcAvailable,
+        availableUsd,
+      };
     }
     if (usdt) {
       return {
         totalEquity: usdtFree + num(usdt.used),
         availableBalance: usdtFree,
         walletBalance: num(usdt.total),
+        usdtAvailable: usdtFree,
+        usdcAvailable: 0,
+        availableUsd: usdtFree,
       };
     }
     return null;

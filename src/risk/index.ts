@@ -61,10 +61,7 @@ export function recalculateTakeProfit(
   return Math.min(currentPrice - buffer, currentPrice - tpDist);
 }
 
-export function recalculateStopLoss(
-  side: 'BUY' | 'SELL',
-  currentPrice: number,
-): number {
+export function recalculateStopLoss(side: 'BUY' | 'SELL', currentPrice: number): number {
   const buffer = currentPrice * 0.01;
   return side === 'BUY' ? currentPrice - buffer : currentPrice + buffer;
 }
@@ -312,7 +309,11 @@ export class RiskManager {
       const reason = `position size ${safeToFixed(positionSize, 8)} below exchange minimum ${safeToFixed(minValidQty, 8)} for ${signal.symbol} — increase allocated capital or reduce leverage`;
       this.feed.push('RISK', `❌ Risk manager REJECTED — ${reason}`, signal.symbol);
       logger.info('RISK CHECK', { symbol: signal.symbol, approved: false, reason });
-      logRiskRejection({ reason: 'below_exchange_min', signalType: signal.type, symbol: signal.symbol });
+      logRiskRejection({
+        reason: 'below_exchange_min',
+        signalType: signal.type,
+        symbol: signal.symbol,
+      });
       return { approved: false, reason };
     }
 
@@ -441,7 +442,10 @@ export class RiskManager {
   }
 
   openPosition(record: TradeRecord): void {
-    if (this.config.maxOpenPositions > 0 && this.openPositions.length >= this.config.maxOpenPositions) {
+    if (
+      this.config.maxOpenPositions > 0 &&
+      this.openPositions.length >= this.config.maxOpenPositions
+    ) {
       logger.warn('Open position rejected — max open positions reached', {
         symbol: record.symbol,
         max: this.config.maxOpenPositions,
@@ -578,7 +582,10 @@ export class RiskManager {
 
     const allocated = this.allocatedCapital(balance);
 
-    if (this.config.maxOpenPositions > 0 && this.openPositions.length >= this.config.maxOpenPositions) {
+    if (
+      this.config.maxOpenPositions > 0 &&
+      this.openPositions.length >= this.config.maxOpenPositions
+    ) {
       return {
         allowed: false,
         reason: `max open positions (${this.config.maxOpenPositions}) reached`,
@@ -768,7 +775,12 @@ export class RiskManager {
   }
 
   private checkConfidence(signal: TradeSignal): RiskEvaluation {
-    const required = this.config.demo ? this.config.minConfidenceDemo : this.config.minConfidence;
+    const required =
+      process.env.ALPHA_VALIDATION === '1'
+        ? 0.05
+        : this.config.demo
+          ? this.config.minConfidenceDemo
+          : this.config.minConfidence;
     const requiredPct = (required * 100).toFixed(0);
     const mode = this.config.demo ? 'DEMO' : 'LIVE';
     if (signal.confidence < required) {
@@ -801,7 +813,10 @@ export class RiskManager {
   }
 
   private checkMaxOpenPositions(): RiskEvaluation {
-    if (this.config.maxOpenPositions > 0 && this.openPositions.length >= this.config.maxOpenPositions) {
+    if (
+      this.config.maxOpenPositions > 0 &&
+      this.openPositions.length >= this.config.maxOpenPositions
+    ) {
       logRiskRejection({ reason: 'max_positions_reached', signalType: '', symbol: '' });
       return {
         approved: false,
@@ -834,7 +849,10 @@ export class RiskManager {
   }
 
   private checkMaxLosingTradesPerDay(): RiskEvaluation {
-    if (this.config.maxLosingTradesPerDay > 0 && this.losingTradesToday >= this.config.maxLosingTradesPerDay) {
+    if (
+      this.config.maxLosingTradesPerDay > 0 &&
+      this.losingTradesToday >= this.config.maxLosingTradesPerDay
+    ) {
       logRiskRejection({ reason: 'max_losing_trades_per_day', signalType: '', symbol: '' });
       return {
         approved: false,
@@ -1113,8 +1131,7 @@ export class RiskManager {
       // capital is locked in open positions / margin, which made allocatedCapital
       // ~$0.01 and every trade get rejected as "below exchange minimum". Only
       // total equity reflects the real capital available to trade.
-      const value: number | null =
-        parsed && parsed.totalEquity > 0 ? parsed.totalEquity : null;
+      const value: number | null = parsed && parsed.totalEquity > 0 ? parsed.totalEquity : null;
       if (value !== null && Number.isFinite(value)) {
         // Drawdown / peak-equity MUST be measured against TOTAL account equity,
         // not the free (available) balance. Free balance collapses whenever

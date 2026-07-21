@@ -218,7 +218,11 @@ export class BybitRealtime {
       return;
 
     const url = this.useFallback ? this.envConfig.wsFallbackUrl : this.envConfig.publicWsUrl;
-    logger.info('WebSocket doConnect', { url, useFallback: this.useFallback, demo: this.envConfig.demo });
+    logger.info('WebSocket doConnect', {
+      url,
+      useFallback: this.useFallback,
+      demo: this.envConfig.demo,
+    });
 
     const pingRef = { current: this.wsPingTimer };
     this.ws = this.setupWebSocket(
