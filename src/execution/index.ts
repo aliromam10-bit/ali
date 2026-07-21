@@ -563,15 +563,13 @@ export class OrderExecutor {
       const rounded = Number(safeToFixed(q, 8));
       if (rounded <= 0) break;
 
-      // Merge tiny remainder into last chunk instead of creating a new order for it
+      // Merge tiny remainder into last chunk instead of creating a new order for it.
+      // First chunk always gets through — the exchange's own minQty check applies.
       if (rounded < 10 && sizes.length > 0) {
         const lastChunk = sizes[sizes.length - 1];
         sizes[sizes.length - 1] = Math.min(lastChunk + rounded, max);
         break;
       }
-
-      // Discard truly negligible remainder
-      if (rounded < 10) break;
 
       sizes.push(rounded);
       remaining = Number(safeToFixed(remaining - q, 8));
