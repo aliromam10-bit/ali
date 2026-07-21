@@ -539,106 +539,54 @@ export class OrderExecutor {
     const max = this.config.maxOrderSize;
     const sizes: number[] = [];
     let remaining = total;
-    
-    // Define minimum reasonable chunk size (minimum 50 units per order, or 10 for small positions)
-    // This allows small orders to be processed while preventing excessive fragmentation
-    const minChunkSize = Math.max(10, total * 0.05); // minimum 10, or up to 5% of order
-    
-    // Maximum number of chunks allowed to prevent runaway position growth
-    const maxChunks = 50;
-    
-    // Hard validation: position too large to fit in reasonable chunks
-    if (total > minChunkSize * maxChunks) {
+
+    const chunksNeeded = Math.ceil(total / max);
+
+    // Hard cap on total chunks to catch runaway bugs (e.g., 16.9M units of PEPE = 169k chunks).
+    // Legitimate positions of any size pass through as long as they fit within the limit.
+    // At 100 units/chunk, 500 chunks supports up to 50,000 units per position.
+    const HARD_CHUNK_LIMIT = 500;
+    if (chunksNeeded > HARD_CHUNK_LIMIT) {
       logger.error('Position size too large for safe chunking', {
         total,
-        minChunkSize,
-        maxChunks,
-        maxPossibleChunks: Math.floor(total / minChunkSize),
+        maxOrderSize: max,
+        chunksNeeded,
+        hardLimit: HARD_CHUNK_LIMIT,
+        maxSupported: max * HARD_CHUNK_LIMIT,
         warning: 'This indicates a position sizing bug upstream',
       });
       return [];
     }
-    
-    // Keep splitting while a meaningful quantity remains. The `1e-12` floor
-    // (well below any exchange's min precision) prevents a sub-step remainder
-    // from being `toFixed`-rounded to 0.00000000 and pushed as an invalid order.
-    while (remaining > 1e-12 && sizes.length < maxChunks) {
+
+    while (remaining > 1e-12) {
       const q = Math.min(remaining, max);
       const rounded = Number(safeToFixed(q, 8));
       if (rounded <= 0) break;
-      
-      // Smart chunk merging: if next chunk would be too small, merge with last chunk
-      const isNextChunkTooSmall = rounded < minChunkSize && rounded < 20;
-      
-      if (isNextChunkTooSmall && sizes.length > 0 && rounded < 10) {
-        // Merge small remainder with previous chunk instead of creating new tiny chunk
+
+      // Merge tiny remainder into last chunk instead of creating a new order for it
+      if (rounded < 10 && sizes.length > 0) {
         const lastChunk = sizes[sizes.length - 1];
-        const mergedSize = Math.min(lastChunk + rounded, max); // don't exceed max order size
-        sizes[sizes.length - 1] = mergedSize;
-        remaining = Number(safeToFixed(remaining - rounded, 8));
-        break; // done with splitting
-      }
-      
-      // Only reject chunks that are truly too small (< 10 units)
-      if (rounded < 10) {
-        logger.debug('Chunk discarded - below minimum practical size', {
-          symbol,
-          chunkSize: rounded,
-          minChunkSize,
-        });
+        sizes[sizes.length - 1] = Math.min(lastChunk + rounded, max);
         break;
       }
-      
+
+      // Discard truly negligible remainder
+      if (rounded < 10) break;
+
       sizes.push(rounded);
       remaining = Number(safeToFixed(remaining - q, 8));
     }
-    
-    // If remaining is still larger than minChunkSize but we've hit chunk limit
-    if (remaining > minChunkSize && sizes.length >= maxChunks) {
-      logger.warn('Position size truncated - max chunks reached', {
-        total,
-        processed: sizes.reduce((sum, v) => sum + v, 0),
-        remaining,
-        maxChunks,
-        warning: 'Position too large for safe execution',
-      });
-    }
-    
-    // Final attempt: merge any remaining with last chunk if it's valid
-    if (remaining > 10 && remaining < minChunkSize && sizes.length > 0) {
-      const lastChunk = sizes[sizes.length - 1];
-      const mergedSize = Math.min(lastChunk + remaining, max); // don't exceed max order size
-      sizes[sizes.length - 1] = mergedSize;
-      remaining = 0;
-      logger.debug('Final merge: small remainder merged with last chunk', {
-        symbol,
-        lastChunk,
-        remainingSize: remaining,
-        mergedSize,
-      });
-    }
-    
-    // Ensure we don't create chunks below minimum practical size
-    const validatedSizes = sizes.filter(size => size >= 10);
-    if (validatedSizes.length !== sizes.length) {
-      logger.warn('Some chunks below practical minimum size were filtered out', {
-        originalChunks: sizes.length,
-        filteredChunks: validatedSizes.length,
-      });
-    }
-    
-    // Log successful split for debugging
-    if (symbol && validatedSizes.length > 0) {
+
+    if (symbol && sizes.length > 0) {
       logger.info('Position split successfully', {
         symbol,
         originalTotal: total,
-        processedChunks: validatedSizes.length,
-        chunks: validatedSizes,
-        totalProcessed: validatedSizes.reduce((sum, v) => sum + v, 0),
+        processedChunks: sizes.length,
+        totalProcessed: sizes.reduce((sum, v) => sum + v, 0),
       });
     }
-    
-    return validatedSizes;
+
+    return sizes;
   }
 
   /**
