@@ -382,6 +382,24 @@ export class RiskManager {
       return { approved: false, reason };
     }
 
+    // HARD SANITY CHECK: reject unrealistic position sizes that indicate upstream bugs
+    const maxReasonableSize = allocated * 10; // Max 10x allocated capital in base units
+    if (positionSize > maxReasonableSize) {
+      const reason = `position size ${positionSize.toFixed(2)} exceeds sanity limit (${maxReasonableSize}) — likely unit mismatch or calculation bug upstream`;
+      logger.error('POSITION SIZE SANITY CHECK FAILED', {
+        symbol: signal.symbol,
+        positionSize,
+        maxReasonableSize,
+        allocated,
+        entryPrice,
+        stopLoss,
+        rawSize,
+        roundedSize,
+      });
+      this.feed.push('RISK', `❌ Risk manager REJECTED — ${reason}`, signal.symbol);
+      return { approved: false, reason };
+    }
+
     const positionValueUsd = positionSize * entryPrice;
     if (positionValueUsd < this.config.minPositionSizeUsd) {
       const reason = `position value $${positionValueUsd.toFixed(4)} below minimum $${this.config.minPositionSizeUsd}`;
@@ -1044,7 +1062,13 @@ export class RiskManager {
 
     const maxNotional = balance * this.config.leverage;
     const maxSizeByMargin = maxNotional / entryPrice;
-    return Math.min(rawSize, maxSizeByMargin);
+    
+    // Hard sanity bounds to prevent runaway position sizing
+    const safeMaxSize = Math.min(maxSizeByMargin, balance * 4); // Never risk more than 4x allocated capital
+    const safeMinSize = Math.min(1000, balance * 0.5); // Never risk more than 50% of allocated capital
+    
+    // Apply bounds before final calculation
+    return Math.min(rawSize, Math.max(0, Math.min(safeMaxSize, safeMinSize)));
   }
 
   /**

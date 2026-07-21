@@ -469,6 +469,27 @@ export class OrderExecutor {
           };
         }
 
+        // HARD SANITY CHECK: reject unrealistic position sizes that indicate upstream bugs
+        const maxReasonableExecutionSize = 100000; // Absolute max units for any single order
+        if (signal.positionSize > maxReasonableExecutionSize) {
+          const reason = `position size ${signal.positionSize.toFixed(2)} exceeds execution sanity limit (${maxReasonableExecutionSize}) — likely unit mismatch or calculation bug upstream`;
+          logger.error('EXECUTION SANITY CHECK FAILED', {
+            symbol: sym,
+            positionSize: signal.positionSize,
+            maxReasonableExecutionSize,
+            signalId,
+          });
+          this.feed.push('EXECUTION', `❌ Order ${signal.type} ${sym} REJECTED — ${reason}`, sym);
+          return {
+            signal,
+            status: 'failed',
+            filledAmount: 0,
+            avgFillPrice: 0,
+            chunks: [],
+            error: reason,
+          };
+        }
+
         this.feed.push(
           'EXECUTION',
           `📤 Order placed: ${signal.type} ${signal.positionSize.toFixed(8)} ${sym} (market), SL $${signal.stopLoss.toFixed(2)}, TP $${signal.takeProfit.toFixed(2)}`,
