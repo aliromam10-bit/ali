@@ -653,7 +653,7 @@ export class OrderExecutor {
     }
   }
 
-  private async submitMarketOrder(
+      private async submitMarketOrder(
     signal: ApprovedTradeSignal,
     sizes: number[],
     signalId: string,
@@ -664,10 +664,23 @@ export class OrderExecutor {
     const chunkResults: FillReport['chunks'] = [];
     let totalFilled = 0;
     let totalCost = 0;
-    let status: FillStatus = 'filled';
-    let orderStarted = false;
+    const targetSize = sizes.reduce((sum, s) => sum + s, 0);
+    let consecutiveFailures = 0;
+    const MAX_CONSECUTIVE_FAILURES = 5;
 
     for (let i = 0; i < sizes.length; i++) {
+      if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
+        logger.warn('CHUNK ABORT', {
+          symbol: sym,
+          consecutiveFailures,
+          totalFilled,
+          targetSize,
+          fillPercent: targetSize > 0 ? ((totalFilled / targetSize) * 100).toFixed(2) : '0',
+          reason: 'too many consecutive failures \u2014 aborting remaining chunks',
+        });
+        break;
+      }
+
       const amount = sizes[i];
       const order = await this.placeMarketOrder(
         sym,
@@ -677,25 +690,28 @@ export class OrderExecutor {
         sizes.length,
         signalId,
       );
+
       if (!order || !order.id) {
-        if (totalFilled === 0) {
-          status = 'failed';
-          this.feed.push(
-            'EXECUTION',
-            `❌ Order ${side} ${sym} failed to place (chunk ${i + 1}/${sizes.length})`,
-            sym,
-          );
-        } else {
-          status = 'partial';
-        }
-        break;
+        consecutiveFailures++;
+        const fillPct = targetSize > 0 ? ((totalFilled / targetSize) * 100).toFixed(2) : '0';
+        logger.warn('CHUNK REJECTED', {
+          symbol: sym,
+          chunk: `${i + 1}/${sizes.length}`,
+          totalFilled,
+          fillPercent: `${fillPct}%`,
+          consecutiveFailures,
+        });
+        this.feed.push(
+          'EXECUTION',
+          `\u26a0\ufe0f Chunk ${i + 1}/${sizes.length} rejected (${fillPct}% filled so far) \u2014 retrying next chunk`,
+          sym,
+        );
+        await sleep(500);
+        continue;
       }
 
+      consecutiveFailures = 0;
       this.guard.markOrderId(order.id);
-      if (!orderStarted) {
-        this.guard.beginOrder(sym, side as TradeSide, order.id);
-        orderStarted = true;
-      }
 
       let filledQty = Number(order.filled ?? 0);
       let avgPrice = Number(order.average ?? order.price ?? 0);
@@ -707,30 +723,57 @@ export class OrderExecutor {
 
       const filled = filledQty > 0;
       chunkResults.push({ orderId: order.id, amount, price: avgPrice, filled });
+
       if (filled) {
         totalFilled += filledQty;
         totalCost += filledQty * avgPrice;
-      } else {
-        status = i < sizes.length - 1 ? 'partial' : totalFilled > 0 ? 'partial' : 'failed';
-        if (totalFilled === 0) {
-          this.feed.push(
-            'EXECUTION',
-            `❌ Order ${side} ${sym} not filled (chunk ${i + 1}/${sizes.length})`,
-            sym,
-          );
+        const fillPct = targetSize > 0 ? ((totalFilled / targetSize) * 100).toFixed(2) : '0';
+        logger.info('CHUNK FILLED', {
+          symbol: sym,
+          chunk: `${i + 1}/${sizes.length}`,
+          chunkFilled: filledQty,
+          totalFilled,
+          fillPercent: `${fillPct}%`,
+        });
+
+        const pct = targetSize > 0 ? totalFilled / targetSize : 0;
+        if (pct >= 0.95) {
+          logger.info('FILL TARGET REACHED', {
+            symbol: sym,
+            totalFilled,
+            targetSize,
+            fillPercent: `${(pct * 100).toFixed(2)}%`,
+            chunksAttempted: i + 1,
+          });
+          break;
         }
-        break;
+      } else {
+        const fillPct = targetSize > 0 ? ((totalFilled / targetSize) * 100).toFixed(2) : '0';
+        logger.warn('CHUNK NOT FILLED', {
+          symbol: sym,
+          chunk: `${i + 1}/${sizes.length}`,
+          totalFilled,
+          fillPercent: `${fillPct}%`,
+        });
+        this.feed.push(
+          'EXECUTION',
+          `\u26a0\ufe0f Chunk ${i + 1}/${sizes.length} placed but not filled (${fillPct}% filled) \u2014 continuing`,
+          sym,
+        );
       }
     }
 
     const avgFillPrice = totalFilled > 0 ? totalCost / totalFilled : 0;
+    const fillPercent = targetSize > 0 ? (totalFilled / targetSize) * 100 : 0;
 
-    if (totalFilled > 0) {
-      this.guard.markFilled(sym, chunkResults[0]?.orderId);
-      const icon = status === 'filled' ? '✅' : '⚠️';
+    if (fillPercent >= 95) {
+      const firstChunkOrderId = chunkResults.find((c) => c.filled)?.orderId;
+      this.guard.beginOrder(sym, side as TradeSide, firstChunkOrderId);
+      this.guard.markFilled(sym, firstChunkOrderId);
+
       this.feed.push(
         'EXECUTION',
-        `${icon} Order ${status}: ${side} ${totalFilled.toFixed(8)} ${sym} at avg $${avgFillPrice.toFixed(2)}`,
+        `\u2705 Order filled: ${side} ${totalFilled.toFixed(8)} ${sym} at avg $${avgFillPrice.toFixed(2)} (${fillPercent.toFixed(1)}% of target)`,
         sym,
       );
       logger.info('ORDER FILLED', {
@@ -738,32 +781,92 @@ export class OrderExecutor {
         signalId,
         symbol: sym,
         side,
-        orderId: chunkResults[0]?.orderId,
+        orderId: firstChunkOrderId,
         filledAmount: totalFilled,
         avgFillPrice,
-        reason: 'market order filled',
+        fillPercent: fillPercent.toFixed(2),
+        reason: 'market order filled (>=95% of target)',
       });
-    } else {
-      this.guard.clearPending(sym);
-      this.feed.push('EXECUTION', `❌ Order failed: ${side} ${sym} — no fills`, sym);
-      logger.error('ORDER REJECTED', {
-        timestamp: now(),
-        signalId,
-        symbol: sym,
-        reason: 'no fills — pending order cleared',
-      });
+
+      return {
+        signal,
+        status: 'filled',
+        filledAmount: Number(safeToFixed(totalFilled, 8)),
+        avgFillPrice: Number(safeToFixed(avgFillPrice, 8)),
+        chunks: chunkResults,
+      };
     }
+
+    if (totalFilled > 0) {
+      logger.warn('PARTIAL FILL BELOW THRESHOLD \u2014 reversing', {
+        symbol: sym,
+        totalFilled,
+        targetSize,
+        fillPercent: fillPercent.toFixed(2),
+      });
+      this.feed.push(
+        'EXECUTION',
+        `\u26a0\ufe0f Partial fill ${fillPercent.toFixed(1)}% (${totalFilled.toFixed(4)}/${targetSize.toFixed(4)}) below 95% \u2014 reversing position`,
+        sym,
+      );
+
+      const closeSide = side === 'BUY' ? 'SELL' : 'BUY';
+      try {
+        const closeOrder = await this.connector.placeOrder(
+          sym,
+          'market',
+          closeSide.toLowerCase(),
+          totalFilled,
+          undefined,
+          { reduceOnly: true },
+        );
+        if (closeOrder && closeOrder.id) {
+          logger.info('PARTIAL POSITION CLOSED', {
+            symbol: sym,
+            amount: totalFilled,
+            orderId: closeOrder.id,
+          });
+        }
+      } catch (err) {
+        logger.error('PARTIAL REVERSAL FAILED', {
+          symbol: sym,
+          error: (err as Error).message,
+        });
+      }
+
+      return {
+        signal,
+        status: 'failed',
+        filledAmount: Number(safeToFixed(totalFilled, 8)),
+        avgFillPrice: Number(safeToFixed(avgFillPrice, 8)),
+        chunks: chunkResults,
+        error: `partial fill ${fillPercent.toFixed(2)}% below 95% threshold \u2014 position reversed`,
+      };
+    }
+
+    this.feed.push(
+      'EXECUTION',
+      `\u274c Order failed: ${side} ${sym} \u2014 no fills`,
+      sym,
+    );
+    logger.error('ORDER REJECTED', {
+      timestamp: now(),
+      signalId,
+      symbol: sym,
+      reason: 'no fills \u2014 pending order cleared',
+    });
 
     return {
       signal,
-      status: totalFilled === 0 ? 'failed' : status,
-      filledAmount: Number(safeToFixed(totalFilled, 8)),
-      avgFillPrice: Number(safeToFixed(avgFillPrice, 8)),
+      status: 'failed',
+      filledAmount: 0,
+      avgFillPrice: 0,
       chunks: chunkResults,
+      error: 'no fills',
     };
   }
 
-  private async placeMarketOrder(
+private async placeMarketOrder(
     symbol: string,
     side: 'BUY' | 'SELL',
     amount: number,
