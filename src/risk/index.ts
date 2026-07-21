@@ -383,13 +383,15 @@ export class RiskManager {
     }
 
     // HARD SANITY CHECK: reject unrealistic position sizes that indicate upstream bugs
-    const maxReasonableSize = allocated * 10; // Max 10x allocated capital in base units
-    if (positionSize > maxReasonableSize) {
-      const reason = `position size ${positionSize.toFixed(2)} exceeds sanity limit (${maxReasonableSize}) — likely unit mismatch or calculation bug upstream`;
+    const maxReasonablePositionValue = allocated * 10; // Max 10x allocated capital in USD
+    const positionValueUsd = positionSize * entryPrice;
+    if (positionValueUsd > maxReasonablePositionValue) {
+      const reason = `position value $${positionValueUsd.toFixed(2)} exceeds sanity limit $${maxReasonablePositionValue.toFixed(2)} — likely unit mismatch or calculation bug upstream`;
       logger.error('POSITION SIZE SANITY CHECK FAILED', {
         symbol: signal.symbol,
         positionSize,
-        maxReasonableSize,
+        positionValueUsd,
+        maxReasonablePositionValue,
         allocated,
         entryPrice,
         stopLoss,
@@ -400,7 +402,6 @@ export class RiskManager {
       return { approved: false, reason };
     }
 
-    const positionValueUsd = positionSize * entryPrice;
     if (positionValueUsd < this.config.minPositionSizeUsd) {
       const reason = `position value $${positionValueUsd.toFixed(4)} below minimum $${this.config.minPositionSizeUsd}`;
       this.feed.push('RISK', `❌ Risk manager REJECTED — ${reason}`, signal.symbol);
@@ -1063,12 +1064,12 @@ export class RiskManager {
     const maxNotional = balance * this.config.leverage;
     const maxSizeByMargin = maxNotional / entryPrice;
     
-    // Hard sanity bounds to prevent runaway position sizing
-    const safeMaxSize = Math.min(maxSizeByMargin, balance * 4); // Never risk more than 4x allocated capital
-    const safeMinSize = Math.min(1000, balance * 0.5); // Never risk more than 50% of allocated capital
+    // USD-value cap: position value must not exceed 100% of allocated capital
+    // This prevents runaway unit counts for low-price coins (e.g., PEPE at $0.0016)
+    // while allowing legitimate full-capital positions regardless of coin price.
+    const maxSizeByValue = balance / entryPrice;
     
-    // Apply bounds before final calculation
-    return Math.min(rawSize, Math.max(0, Math.min(safeMaxSize, safeMinSize)));
+    return Math.min(rawSize, maxSizeByMargin, maxSizeByValue);
   }
 
   /**

@@ -469,8 +469,10 @@ export class OrderExecutor {
           };
         }
 
-        // HARD SANITY CHECK: reject unrealistic position sizes that indicate upstream bugs
-        const maxReasonableExecutionSize = 100000; // Absolute max units for any single order
+        // HARD SANITY CHECK: reject unrealistic position sizes that indicate upstream bugs.
+        // Uses generous 10M unit limit for low-price coins (e.g., PEPE at $0.0016 = $16k position).
+        // Primary size validation lives in the risk manager where entryPrice is available for USD checks.
+        const maxReasonableExecutionSize = 10_000_000;
         if (signal.positionSize > maxReasonableExecutionSize) {
           const reason = `position size ${signal.positionSize.toFixed(2)} exceeds execution sanity limit (${maxReasonableExecutionSize}) — likely unit mismatch or calculation bug upstream`;
           logger.error('EXECUTION SANITY CHECK FAILED', {
