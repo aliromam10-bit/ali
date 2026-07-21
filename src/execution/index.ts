@@ -544,12 +544,16 @@ export class OrderExecutor {
       const rounded = Number(safeToFixed(q, 8));
       if (rounded <= 0) break;
       
-      // Allow final chunk to be smaller if it's the last chunk and remaining is reasonable
-      const isFinalChunk = sizes.length === sizes.length; // always final when last
-      if (isFinalChunk && remaining < minChunkSize && remaining > 10) {
-        // Final chunk can be smaller but must be at least 10 units
-        sizes.push(remaining);
-        break;
+      // Smart chunk merging: if next chunk would be too small, merge with last chunk
+      const isNextChunkTooSmall = rounded < minChunkSize && rounded < 20;
+      
+      if (isNextChunkTooSmall && sizes.length > 0 && rounded < 10) {
+        // Merge small remainder with previous chunk instead of creating new tiny chunk
+        const lastChunk = sizes[sizes.length - 1];
+        const mergedSize = Math.min(lastChunk + rounded, max); // don't exceed max order size
+        sizes[sizes.length - 1] = mergedSize;
+        remaining = Number(safeToFixed(remaining - rounded, 8));
+        break; // done with splitting
       }
       
       // Only reject chunks that are truly too small (< 10 units)
@@ -566,14 +570,28 @@ export class OrderExecutor {
       remaining = Number(safeToFixed(remaining - q, 8));
     }
     
-    // If remaining is still larger than 10 but we've hit chunk limit
-    if (remaining > 10 && sizes.length >= maxChunks) {
+    // If remaining is still larger than minChunkSize but we've hit chunk limit
+    if (remaining > minChunkSize && sizes.length >= maxChunks) {
       logger.warn('Position size truncated - max chunks reached', {
         total,
         processed: sizes.reduce((sum, v) => sum + v, 0),
         remaining,
         maxChunks,
         warning: 'Position too large for safe execution',
+      });
+    }
+    
+    // Final attempt: merge any remaining with last chunk if it's valid
+    if (remaining > 10 && remaining < minChunkSize && sizes.length > 0) {
+      const lastChunk = sizes[sizes.length - 1];
+      const mergedSize = Math.min(lastChunk + remaining, max); // don't exceed max order size
+      sizes[sizes.length - 1] = mergedSize;
+      remaining = 0;
+      logger.debug('Final merge: small remainder merged with last chunk', {
+        symbol,
+        lastChunk,
+        remainingSize: remaining,
+        mergedSize,
       });
     }
     
