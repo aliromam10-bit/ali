@@ -509,38 +509,65 @@ export class OrderExecutor {
   /**
    * Splits a total size into per-order chunks. Normal-sized trades return a single
    * chunk; only amounts above the Bybit per-order limit are split.
-   * Prevents unlimited chunking by limiting the number of chunks.
+   * Prevents unlimited chunking by limiting both chunk size and count.
    */
   private splitOrder(total: number): number[] {
     if (!Number.isFinite(total) || total <= 0) return [];
     const max = this.config.maxOrderSize;
     const sizes: number[] = [];
     let remaining = total;
+    
+    // Define minimum reasonable chunk size (minimum 500 units per order)
+    // This prevents excessive fragmentation and ensures orders are meaningful
+    const minChunkSize = 500;
+    
+    // Maximum number of chunks allowed to prevent runaway position growth
+    const maxChunks = 20;
+    
+    // Hard validation: position too large to fit in reasonable chunks
+    if (total > minChunkSize * maxChunks) {
+      logger.error('Position size too large for safe chunking', {
+        total,
+        minChunkSize,
+        maxChunks,
+        maxPossibleChunks: Math.floor(total / minChunkSize),
+        warning: 'This indicates a position sizing bug upstream',
+      });
+      return [];
+    }
+    
     // Keep splitting while a meaningful quantity remains. The `1e-12` floor
     // (well below any exchange's min precision) prevents a sub-step remainder
     // from being `toFixed`-rounded to 0.00000000 and pushed as an invalid order.
-    // Limit the maximum number of chunks to prevent excess order fragmentation
-    // and uncontrolled position growth (e.g., limit to at most 50 chunks per order).
-    const maxChunks = 50;
-    let chunkCount = 0;
-    while (remaining > 1e-12 && chunkCount < maxChunks) {
+    while (remaining > minChunkSize && sizes.length < maxChunks) {
       const q = Math.min(remaining, max);
       const rounded = Number(safeToFixed(q, 8));
-      if (rounded <= 0) break;
+      if (rounded < minChunkSize) break;
       sizes.push(rounded);
       remaining = Number(safeToFixed(remaining - q, 8));
-      chunkCount++;
     }
-    // If we couldn't process all the size, return what we have
-    if (chunkCount >= maxChunks && remaining > 1e-12) {
-      logger.warn('Position size truncated due to chunk limit', {
+    
+    // If remaining is still larger than minChunkSize but we've hit chunk limit
+    if (remaining > minChunkSize && sizes.length >= maxChunks) {
+      logger.warn('Position size truncated - max chunks reached', {
         total,
         processed: sizes.reduce((sum, v) => sum + v, 0),
         remaining,
         maxChunks,
+        warning: 'Position too large for safe execution',
       });
     }
-    return sizes;
+    
+    // Ensure we don't create chunks below minimum size
+    const validatedSizes = sizes.filter(size => size >= minChunkSize);
+    if (validatedSizes.length !== sizes.length) {
+      logger.warn('Some chunks below minimum size were filtered out', {
+        originalChunks: sizes.length,
+        filteredChunks: validatedSizes.length,
+      });
+    }
+    
+    return validatedSizes;
   }
 
   private async submitMarketOrder(
