@@ -509,6 +509,7 @@ export class OrderExecutor {
   /**
    * Splits a total size into per-order chunks. Normal-sized trades return a single
    * chunk; only amounts above the Bybit per-order limit are split.
+   * Prevents unlimited chunking by limiting the number of chunks.
    */
   private splitOrder(total: number): number[] {
     if (!Number.isFinite(total) || total <= 0) return [];
@@ -518,12 +519,26 @@ export class OrderExecutor {
     // Keep splitting while a meaningful quantity remains. The `1e-12` floor
     // (well below any exchange's min precision) prevents a sub-step remainder
     // from being `toFixed`-rounded to 0.00000000 and pushed as an invalid order.
-    while (remaining > 1e-12) {
+    // Limit the maximum number of chunks to prevent excess order fragmentation
+    // and uncontrolled position growth (e.g., limit to at most 50 chunks per order).
+    const maxChunks = 50;
+    let chunkCount = 0;
+    while (remaining > 1e-12 && chunkCount < maxChunks) {
       const q = Math.min(remaining, max);
       const rounded = Number(safeToFixed(q, 8));
       if (rounded <= 0) break;
       sizes.push(rounded);
       remaining = Number(safeToFixed(remaining - q, 8));
+      chunkCount++;
+    }
+    // If we couldn't process all the size, return what we have
+    if (chunkCount >= maxChunks && remaining > 1e-12) {
+      logger.warn('Position size truncated due to chunk limit', {
+        total,
+        processed: sizes.reduce((sum, v) => sum + v, 0),
+        remaining,
+        maxChunks,
+      });
     }
     return sizes;
   }
