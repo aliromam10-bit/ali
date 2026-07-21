@@ -121,7 +121,7 @@ async function main() {
   const connector = new BybitConnector(config);
 
   // --- Market Scanner: discovers all tradable  Perpetual Futures ----------
-  const scanner = new MarketScanner(connector, undefined, config.watchlistSymbols);
+  const scanner = new MarketScanner(connector, undefined, config.watchlistSymbols, config.allowedSymbols);
   const marketIntelligence = new MarketIntelligence();
   const healthCheck = new HealthCheck();
   const tradeGuard = new TradeGuard();

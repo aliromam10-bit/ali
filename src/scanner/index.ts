@@ -42,16 +42,21 @@ export class MarketScanner {
   private lastRefresh = 0;
   private feed: ReasoningFeed;
   private watchlistSymbols: string[];
+  private allowedSymbols: string[];
   private readonly MIN_PRICE_USD = 0.01;
 
   constructor(
     connector: BybitConnector,
     config: ScannerConfig = defaultScannerConfig,
     watchlistSymbols: string[] = [],
+    allowedSymbols: string[] = [],
   ) {
     this.connector = connector;
     this.config = config;
     this.watchlistSymbols = watchlistSymbols.map((s) => s.toUpperCase());
+    this.allowedSymbols = allowedSymbols.length > 0
+      ? allowedSymbols.map((s) => s.toUpperCase())
+      : [];
     this.feed = ReasoningFeed.getInstance();
   }
 
@@ -163,6 +168,25 @@ export class MarketScanner {
         });
       }
 
+      // Hard whitelist: only allow symbols whose BASE ASSET is in the allowedSymbols list.
+      // This prevents "unsigned terms" errors for symbols whose Bybit agreements haven't been accepted.
+      // When empty, no whitelist restriction is applied.
+      if (this.allowedSymbols.length > 0) {
+        const allowedSet = new Set(this.allowedSymbols.map((s) => s.toUpperCase()));
+        this.tradableSymbols = this.tradableSymbols.filter((m) => {
+          const base = m.baseAsset.toUpperCase();
+          if (!allowedSet.has(base)) {
+            logger.info('BLOCKED BY WHITELIST', {
+              symbol: m.symbol,
+              baseAsset: base,
+              reason: 'not in ALLOWED_SYMBOLS',
+            });
+            return false;
+          }
+          return true;
+        });
+      }
+
       this.tradableSymbols.sort((a, b) => b.volume24h - a.volume24h);
 
       this.lastRefresh = now;
@@ -170,6 +194,8 @@ export class MarketScanner {
         total: this.allSymbols.length,
         tradable: this.tradableSymbols.length,
         watchlistActive: this.watchlistSymbols.length > 0,
+        whitelistActive: this.allowedSymbols.length > 0,
+        whitelist: this.allowedSymbols.length > 0 ? this.allowedSymbols : undefined,
       });
       this.feed.push(
         'SYSTEM',

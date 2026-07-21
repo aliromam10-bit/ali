@@ -16,6 +16,7 @@ export interface AppConfig {
     chatId: string;
   };
   watchlistSymbols: string[];
+  allowedSymbols: string[];
 }
 
 export const MAX_LEVERAGE = 10;
@@ -35,6 +36,13 @@ export function loadConfig(): AppConfig {
     .map((s) => s.trim().toUpperCase())
     .filter((s) => s.length > 0);
 
+  // ALLOWED_SYMBOLS is a hard whitelist — only these symbols will trade.
+  // Falls back to WATCHLIST_SYMBOLS if not set, or empty (no restriction) if neither is set.
+  const rawAllowed = (process.env.ALLOWED_SYMBOLS ?? '').trim();
+  const allowedSymbols = rawAllowed.length > 0
+    ? rawAllowed.split(',').map((s) => s.trim().toUpperCase()).filter((s) => s.length > 0)
+    : watchlistSymbols;
+
   return {
     bybit: {
       apiKey: process.env.BYBIT_API_KEY ?? '',
@@ -48,5 +56,6 @@ export function loadConfig(): AppConfig {
       chatId: process.env.TELEGRAM_CHAT_ID ?? '',
     },
     watchlistSymbols,
+    allowedSymbols,
   };
 }
