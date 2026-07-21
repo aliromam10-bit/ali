@@ -42,6 +42,7 @@ export class MarketScanner {
   private lastRefresh = 0;
   private feed: ReasoningFeed;
   private watchlistSymbols: string[];
+  private readonly MIN_PRICE_USD = 0.01;
 
   constructor(
     connector: BybitConnector,
@@ -139,6 +140,27 @@ export class MarketScanner {
             watchlist: this.watchlistSymbols,
           });
         }
+      }
+
+      // Exclude ultra-low-price coins that produce absurdly large position sizes
+      // (e.g., 1000PEPE at $0.0029 → 3.3M units = 33k chunks, exceeding HARD_CHUNK_LIMIT).
+      const excludedCount = this.tradableSymbols.length;
+      this.tradableSymbols = this.tradableSymbols.filter((m) => {
+        if (m.price < this.MIN_PRICE_USD) {
+          logger.info('EXCLUDED LOW-PRICE SYMBOL', {
+            symbol: m.symbol,
+            price: m.price,
+            reason: `price $${m.price} below minimum $${this.MIN_PRICE_USD}`,
+          });
+          return false;
+        }
+        return true;
+      });
+      const removedCount = excludedCount - this.tradableSymbols.length;
+      if (removedCount > 0) {
+        logger.info(`MarketScanner: excluded ${removedCount} low-price symbol(s)`, {
+          threshold: this.MIN_PRICE_USD,
+        });
       }
 
       this.tradableSymbols.sort((a, b) => b.volume24h - a.volume24h);
