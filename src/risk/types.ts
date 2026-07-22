@@ -73,7 +73,7 @@ export interface RiskConfig {
 //  - Max 5 trades/day, 3 losing/day, 3 concurrent positions.
 //  - SL/TP forced 1:2 minimum; trailing stop + BE-after-1R handled by position monitor.
 export const defaultRiskConfig: RiskConfig = {
-  maxRiskPerTrade: 0.02,
+  maxRiskPerTrade: 0.01,
   maxDailyLoss: 0.05,
   maxOpenPositions: 3,
   defaultStopLossPercent: 0.02,
