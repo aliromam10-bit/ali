@@ -437,33 +437,24 @@ export class BybitConnector {
     symbol: string,
     stopLossPrice: number,
     takeProfitPrice: number,
-    _side: 'BUY' | 'SELL',
+    side: 'BUY' | 'SELL',
   ): Promise<{ ok: boolean; message: string }> {
-    const bybitSymbol = this.toBybitSymbol(symbol);
     try {
-      const json = await this.signedPost('/v5/position/trading-stop', {
-        category: 'linear',
-        symbol: bybitSymbol,
-        stopLoss: String(stopLossPrice),
-        takeProfit: String(takeProfitPrice),
-        tpTriggerBy: 'LastPrice',
-        slTriggerBy: 'LastPrice',
-        tpslMode: 'Full',
-        tpOrderType: 'Market',
-        slOrderType: 'Market',
-        positionIdx: 0,
-      });
-
-      if (json.retCode !== 0) {
-        throw new Error(
-          `Trading stop API error [${json.retCode}]: ${json.retMsg || JSON.stringify(json)}`,
-        );
-      }
+      await withRetry(() =>
+        this.exchange.createOrder(symbol, 'market', side.toLowerCase(), 0, undefined, {
+          stopLossPrice,
+          takeProfitPrice,
+          tpslMode: 'Full',
+          tpOrderType: 'Market',
+          slOrderType: 'Market',
+          positionIdx: 0,
+        }),
+      );
 
       logger.info('SL/TP set via trading-stop API', { symbol, stopLossPrice, takeProfitPrice });
       return {
         ok: true,
-        message: `SL ${stopLossPrice} / TP ${takeProfitPrice} set on ${bybitSymbol}`,
+        message: `SL ${stopLossPrice} / TP ${takeProfitPrice} set on ${symbol}`,
       };
     } catch (err) {
       const msg = (err as Error).message;
