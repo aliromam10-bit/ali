@@ -7,6 +7,7 @@ import {
   kellyFraction,
   roundToStep,
   roundUpToStep,
+  QUOTE,
 } from '../utils';
 import { ReasoningFeed } from '../reasoning/feed';
 import { type TradeSignal } from '../strategy/types';
@@ -623,7 +624,7 @@ export class RiskManager {
     logger.info('DAILY LOSS CHECK (manual)', {
       allocatedCapital: allocated.toFixed(2),
       realizedDailyLoss: realizedDailyLoss.toFixed(2),
-      dailyLimitUsdt: maxLoss.toFixed(2),
+      dailyLimit: maxLoss.toFixed(2),
       maxDailyLossPercent: `${(this.config.maxDailyLoss * 100).toFixed(0)}%`,
       triggered,
     });
@@ -631,7 +632,7 @@ export class RiskManager {
     if (triggered) {
       return {
         allowed: false,
-        reason: `daily loss limit of ${(this.config.maxDailyLoss * 100).toFixed(0)}% of allocated capital breached (${realizedDailyLoss.toFixed(2)} USDT)`,
+        reason: `daily loss limit of ${(this.config.maxDailyLoss * 100).toFixed(0)}% of allocated capital breached (${realizedDailyLoss.toFixed(2)} ${QUOTE})`,
       };
     }
 
@@ -891,11 +892,11 @@ export class RiskManager {
       allocatedCapital: capital.toFixed(2),
       realizedDailyLoss: realizedDailyLoss.toFixed(2),
       lossPercentOfLimit: `${lossPercent.toFixed(2)}%`,
-      dailyLimitUsdt: maxLoss.toFixed(2),
+      dailyLimit: maxLoss.toFixed(2),
       maxDailyLossPercent: `${(this.config.maxDailyLoss * 100).toFixed(0)}%`,
       triggered,
       reason: triggered
-        ? `cumulative realized daily loss ${realizedDailyLoss.toFixed(2)} USDT exceeds ${this.config.maxDailyLoss * 100}% limit (${maxLoss.toFixed(2)} USDT of allocated capital)`
+        ? `cumulative realized daily loss ${realizedDailyLoss.toFixed(2)} ${QUOTE} exceeds ${this.config.maxDailyLoss * 100}% limit (${maxLoss.toFixed(2)} ${QUOTE} of allocated capital)`
         : 'realized daily loss within limit',
     });
 
@@ -903,7 +904,7 @@ export class RiskManager {
       logRiskRejection({ reason: 'daily_loss_limit', signalType: '', symbol: '' });
       return {
         approved: false,
-        reason: `daily loss limit of ${(this.config.maxDailyLoss * 100).toFixed(0)}% of allocated capital breached (${realizedDailyLoss.toFixed(2)} USDT)`,
+        reason: `daily loss limit of ${(this.config.maxDailyLoss * 100).toFixed(0)}% of allocated capital breached (${realizedDailyLoss.toFixed(2)} ${QUOTE})`,
       };
     }
     return { approved: true };

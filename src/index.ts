@@ -515,7 +515,7 @@ async function main() {
     logger.info('POSITION CLOSED', { symbol: sym, reason: exitReason, pnl: rawPnl });
     ReasoningFeed.getInstance().push(
       'EXECUTION',
-      `${exitReason === 'stop_loss' ? '🛑' : '✅'} Position closed — ${exitReason} (PnL: ${rawPnl.toFixed(2)} USDT)`,
+      `${exitReason === 'stop_loss' ? '🛑' : '✅'} Position closed — ${exitReason} (PnL: ${rawPnl.toFixed(2)} ${QUOTE})`,
       sym,
     );
   });
@@ -617,7 +617,7 @@ async function main() {
     logger.warn('POSITION LIQUIDATED', { symbol: sym, pnl: rawPnl });
     ReasoningFeed.getInstance().push(
       'EXECUTION',
-      `💀 Position liquidated on ${sym} (PnL: ${rawPnl.toFixed(2)} USDT)`,
+      `💀 Position liquidated on ${sym} (PnL: ${rawPnl.toFixed(2)} ${QUOTE})`,
       sym,
     );
   });

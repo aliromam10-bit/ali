@@ -7,7 +7,7 @@ import {
   recalculateTakeProfit,
   recalculateStopLoss,
 } from '../risk';
-import { logger } from '../utils';
+import { logger, QUOTE } from '../utils';
 import { ReasoningFeed } from '../reasoning/feed';
 import { sleep } from '../utils/helpers';
 import { safeToFixed } from '../utils';
@@ -593,7 +593,7 @@ export class OrderExecutor {
    */
   public async testSmallOrderProcessing(): Promise<boolean> {
     try {
-      const testOrder = 'CL/USDT';
+      const testOrder = `CL/${QUOTE}`;
       const testSize = 600.03;
       
       // Test the updated splitOrder function

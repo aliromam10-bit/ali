@@ -9,7 +9,7 @@ import {
 } from './types';
 import { type SanitizedData } from '../data/types';
 import { type TradingConfig } from '../config/trading';
-import { logger, logSignal } from '../utils';
+import { logger, logSignal, QUOTE } from '../utils';
 import { Brain, type RegimeResult } from './brain';
 import { ReasoningFeed } from '../reasoning/feed';
 import fs from 'fs';
@@ -422,7 +422,7 @@ export class StrategyEngine {
     const analysis = this.analyzeMistake(result, isProfitable, isBreakeven);
     ReasoningFeed.getInstance().push(
       'EXECUTION',
-      `📊 Trade closed: ${result.side} ${result.positionSize} ${result.symbol} — PnL: ${result.pnl >= 0 ? '+' : ''}${result.pnl.toFixed(2)} USDT (${(result.pnlPercent * 100).toFixed(2)}%), reason: ${result.exitReason}`,
+      `📊 Trade closed: ${result.side} ${result.positionSize} ${result.symbol} — PnL: ${result.pnl >= 0 ? '+' : ''}${result.pnl.toFixed(2)} ${QUOTE} (${(result.pnlPercent * 100).toFixed(2)}%), reason: ${result.exitReason}`,
       result.symbol,
     );
     ReasoningFeed.getInstance().push('BRAIN', `🧠 ${analysis}`, result.symbol);

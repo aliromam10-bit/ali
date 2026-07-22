@@ -969,14 +969,14 @@ export class DashboardServer {
             if (!this.marketIntelligence) return 0;
             const d = this.marketIntelligence.getData();
             if (!d) return 0;
-            const btcOi = d.openInterest['BTCUSDT'] ?? d.openInterest['BTCUSD'] ?? 0;
+            const btcOi = d.openInterest[`BTC${QUOTE}`] ?? d.openInterest['BTCUSD'] ?? 0;
             return btcOi;
           })(),
           liquidations: (() => {
             if (!this.marketIntelligence) return 0;
             const d = this.marketIntelligence.getData();
             if (!d) return 0;
-            return d.openInterest['BTCUSDT'] ? Math.round(d.openInterest['BTCUSDT'] * 0.001) : 0;
+            return d.openInterest[`BTC${QUOTE}`] ? Math.round(d.openInterest[`BTC${QUOTE}`] * 0.001) : 0;
           })(),
           recentTrades: this.recentTrades.slice(0, 20),
           high24h: tk?.high24h || 0,
@@ -1381,7 +1381,7 @@ export class DashboardServer {
 
         entryPrice =
           this.ticker?.lastPrice ||
-          this.realtime.getLatestTicker('BTCUSDT')?.lastPrice ||
+          this.realtime.getLatestTicker(`BTC${QUOTE}`)?.lastPrice ||
           entryPrice ||
           0;
 

@@ -1,4 +1,4 @@
-import { logger } from '../utils';
+import { logger, QUOTE } from '../utils';
 
 export class TelegramNotifier {
   private readonly botToken: string;
@@ -98,7 +98,7 @@ export class TelegramNotifier {
   }
 
   stopLoss(symbol: string, pnl: number): void {
-    this.alert('🛑 STOP LOSS', [`${symbol} hit SL`, `PnL: ${pnl.toFixed(2)} USDT`]);
+    this.alert('🛑 STOP LOSS', [`${symbol} hit SL`, `PnL: ${pnl.toFixed(2)} ${QUOTE}`]);
   }
 
   signalBlocked(reason: string): void {
