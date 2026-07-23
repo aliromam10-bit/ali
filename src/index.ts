@@ -836,6 +836,35 @@ async function main() {
                 size: local.positionSize,
               },
             );
+
+            // Try to compute exit price and PnL for the learning system
+            let exitPrice = local.entryPrice;
+            let pnl = 0;
+            try {
+              const ticker = await connector.fetchTicker(local.symbol);
+              const markPrice = (ticker as any).markPrice ?? (ticker as any).last ?? ticker.last;
+              if (typeof markPrice === 'number' && markPrice > 0) {
+                exitPrice = markPrice;
+                pnl =
+                  local.side === 'BUY'
+                    ? (exitPrice - local.entryPrice) * local.positionSize
+                    : (local.entryPrice - exitPrice) * local.positionSize;
+              }
+            } catch {
+              // Ticker fetch failed — use entry price and zero PnL
+            }
+
+            recordClosedTrade(
+              local.symbol,
+              local.side,
+              local.entryPrice,
+              local.positionSize,
+              exitPrice,
+              pnl,
+              'sync_cleanup',
+              local.timestamp,
+            );
+
             riskManager.closePosition(local.symbol, 0, 'sync_cleanup');
             tradeGuard.closePosition(local.symbol);
             positionMonitor.forget(local.symbol);
