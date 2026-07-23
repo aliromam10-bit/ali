@@ -284,12 +284,17 @@ export class PositionMonitor {
 
   private async cancelStaleOrders(): Promise<void> {
     try {
+      // Fetch only regular orders (not TP/SL conditional orders) to avoid
+      // accidentally cancelling the protective stops placed on the position.
       const open = await this.connector.fetchOpenOrders();
       const now = Date.now();
       const live = new Set<string>();
       for (const o of open) {
         const id = o.id ?? '';
         if (!id) continue;
+        // Skip orders without valid timestamps — these are likely TP/SL orders
+        // that should NOT be cancelled by the stale-order mechanism.
+        if (!o.timestamp || o.timestamp <= 0) continue;
         live.add(id);
         if (!this.orderSeen.has(id)) this.orderSeen.set(id, now);
       }

@@ -382,12 +382,17 @@ export class BybitConnector {
 
   /** Cancels orders that have been resting longer than `maxAgeMs`. Returns count cancelled. */
   async cancelStaleOrders(symbol: string, maxAgeMs: number): Promise<number> {
-    const openOrders = await withRetry(() => this.exchange.fetchOpenOrders(symbol));
+    // Use orderFilter: 'Order' to exclude TP/SL and trigger orders from stale checks
+    const openOrders = await withRetry(() =>
+      this.exchange.fetchOpenOrders(symbol, undefined, undefined, { orderFilter: 'Order' } as any),
+    );
     let cancelled = 0;
     for (const o of openOrders) {
       if (!o.id) continue;
-      const age = Date.now() - (o.timestamp ?? 0);
-      if (age > maxAgeMs || Number.isNaN(age)) {
+      // Skip orders without a valid timestamp — they're likely TP/SL conditional orders
+      if (!o.timestamp || o.timestamp <= 0) continue;
+      const age = Date.now() - o.timestamp;
+      if (age > maxAgeMs) {
         try {
           await this.cancelOrder(o.id, symbol);
           cancelled++;
@@ -439,6 +444,7 @@ export class BybitConnector {
     takeProfitPrice: number,
     side: 'BUY' | 'SELL',
   ): Promise<{ ok: boolean; message: string }> {
+    // Try ccxt approach first (uses createOrder with trading-stop params)
     try {
       await withRetry(() =>
         this.exchange.createOrder(symbol, 'market', side.toLowerCase(), 0, undefined, {
@@ -458,7 +464,40 @@ export class BybitConnector {
       };
     } catch (err) {
       const msg = (err as Error).message;
-      logger.error('setTradingStop failed', { error: msg });
+      logger.warn('ccxt setTradingStop failed, trying direct API', { error: msg });
+    }
+
+    // Fallback: call Bybit v5 position/trading-stop API directly
+    try {
+      const bybitSymbol = this.toBybitSymbol(symbol);
+      const body: Record<string, unknown> = {
+        category: 'linear',
+        symbol: bybitSymbol,
+        stopLoss: String(stopLossPrice),
+        takeProfit: String(takeProfitPrice),
+        tpslMode: 'Full',
+        tpOrderType: 'Market',
+        slOrderType: 'Market',
+        positionIdx: 0,
+      };
+
+      const json = await this.signedPost('/v5/position/trading-stop', body);
+      if (json.retCode !== 0) {
+        throw new Error(`API error [${json.retCode}]: ${json.retMsg || JSON.stringify(json)}`);
+      }
+
+      logger.info('SL/TP set via direct trading-stop API', {
+        symbol,
+        stopLossPrice,
+        takeProfitPrice,
+      });
+      return {
+        ok: true,
+        message: `SL ${stopLossPrice} / TP ${takeProfitPrice} set on ${symbol}`,
+      };
+    } catch (err) {
+      const msg = (err as Error).message;
+      logger.error('setTradingStop failed (both methods)', { error: msg });
       return { ok: false, message: msg };
     }
   }
