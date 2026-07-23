@@ -96,7 +96,7 @@ export const defaultRiskConfig: RiskConfig = {
   maxTradesPerDay: 0,
   maxLosingTradesPerDay: 0,
   demo: true,
-  minConfidenceDemo: 0.7,
+  minConfidenceDemo: 0.3,
 };
 
 export interface RiskEvaluation {
