@@ -464,15 +464,26 @@ export class BybitConnector {
       };
     } catch (err) {
       const msg = (err as Error).message;
+
+      // retCode 34040 = "not modified" — SL/TP already at those values, treat as success
+      if (msg.includes('34040')) {
+        logger.info('SL/TP already set (not modified)', { symbol, stopLossPrice, takeProfitPrice });
+        return {
+          ok: true,
+          message: `SL ${stopLossPrice} / TP ${takeProfitPrice} already set on ${symbol}`,
+        };
+      }
+
       logger.warn('ccxt setTradingStop failed, trying direct API', { error: msg });
     }
 
     // Fallback: call Bybit v5 position/trading-stop API directly
     try {
-      const bybitSymbol = this.toBybitSymbol(symbol);
+      // Use ccxt's market.id to get the exchange-specific symbol (e.g. SOLPERP for USDC)
+      const exchangeSymbol = this.exchange.market(symbol)?.id ?? this.toBybitSymbol(symbol);
       const body: Record<string, unknown> = {
         category: 'linear',
-        symbol: bybitSymbol,
+        symbol: exchangeSymbol,
         stopLoss: String(stopLossPrice),
         takeProfit: String(takeProfitPrice),
         tpslMode: 'Full',
@@ -482,6 +493,18 @@ export class BybitConnector {
       };
 
       const json = await this.signedPost('/v5/position/trading-stop', body);
+      if (json.retCode === 34040) {
+        logger.info('SL/TP already set via direct API (not modified)', {
+          symbol,
+          stopLossPrice,
+          takeProfitPrice,
+        });
+        return {
+          ok: true,
+          message: `SL ${stopLossPrice} / TP ${takeProfitPrice} already set on ${symbol}`,
+        };
+      }
+
       if (json.retCode !== 0) {
         throw new Error(`API error [${json.retCode}]: ${json.retMsg || JSON.stringify(json)}`);
       }
