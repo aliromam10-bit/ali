@@ -449,7 +449,7 @@ async function main() {
   }
 
   function cleanupLocalPosition(symbol: string, rawPnl: number, exitReason: string): void {
-    riskManager.closePosition(symbol, rawPnl);
+    riskManager.closePosition(symbol, rawPnl, exitReason);
     tradeGuard.closePosition(symbol);
     portfolio.recordPnl(rawPnl);
     positionMonitor.forget(symbol);
@@ -522,7 +522,7 @@ async function main() {
 
   rt.on(
     'position_closed',
-    (evt: {
+    async (evt: {
       symbol: string;
       side?: string;
       entryPrice?: number;
@@ -570,12 +570,19 @@ async function main() {
 
       cleanupLocalPosition(sym, rawPnl, exitReason);
 
+      let exitPrice = closePrice > 0 ? closePrice : match.entryPrice;
+      if (exitPrice <= 0) {
+        try {
+          const ticker = await connector.fetchTicker(sym);
+          exitPrice = Number((ticker as any).last ?? (ticker as any).lastPrice ?? 0);
+        } catch { /* use fallback */ }
+      }
       recordClosedTrade(
         sym,
         match.side,
-        match.entryPrice,
+        match.entryPrice || exitPrice,
         match.positionSize,
-        closePrice > 0 ? closePrice : match.entryPrice,
+        exitPrice,
         rawPnl,
         exitReason,
       );

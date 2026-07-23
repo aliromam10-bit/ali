@@ -714,8 +714,18 @@ export class OrderExecutor {
       this.guard.markOrderId(order.id);
 
       let filledQty = Number(order.filled ?? 0);
-      let avgPrice = Number(order.average ?? order.price ?? 0);
-      if (filledQty <= 0) {
+      let avgPrice =
+        (order.average ?? 0) > 0
+          ? Number(order.average)
+          : (order.price ?? 0) > 0
+            ? Number(order.price)
+            : 0;
+      if (filledQty > 0 && avgPrice <= 0) {
+        const confirmed = await this.confirmFill(sym, order.id);
+        if (confirmed.filledQty > 0 && confirmed.avgPrice > 0) {
+          avgPrice = confirmed.avgPrice;
+        }
+      } else if (filledQty <= 0) {
         const confirmed = await this.confirmFill(sym, order.id);
         filledQty = confirmed.filledQty;
         avgPrice = confirmed.avgPrice;
@@ -932,7 +942,8 @@ private async placeMarketOrder(
         // market order. Treat a positive filled quantity as the source of truth
         // and only fall back to the average price when it is actually > 0.
         if (filledQty > 0) {
-          const avgPrice = Number(o.average ?? 0) > 0 ? Number(o.average) : Number(o.price ?? 0);
+          const avgPrice =
+            (o.average ?? 0) > 0 ? Number(o.average) : (o.price ?? 0) > 0 ? Number(o.price) : 0;
           return { filledQty, avgPrice };
         }
       } catch (err) {

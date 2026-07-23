@@ -768,6 +768,8 @@ export class RiskManager {
       return;
     }
 
+    if (realizedPnl === 0) return;
+
     this.consecutiveLosses += 1;
     this.losingTradesToday += 1;
     if (
