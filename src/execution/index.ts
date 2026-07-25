@@ -966,8 +966,6 @@ private async placeMarketOrder(
       return { slPlaced: false, tpPlaced: false, error: 'invalid SL/TP or amount' };
     }
 
-    const side = signal.type as 'BUY' | 'SELL';
-
     // Fetch current market price to validate and (if needed) recalculate SL/TP
     // so stale values computed at signal time don't get rejected by the exchange.
     let currentPrice = 0;
@@ -980,6 +978,24 @@ private async placeMarketOrder(
       );
     } catch {
       logger.warn('placeProtectiveOrders: unable to fetch current price, using signal values', {
+        symbol: signal.symbol,
+      });
+    }
+
+    // Determine the correct position side for SL/TP placement.
+    // When a market order (e.g. SELL) reduces an existing opposite-side
+    // position (e.g. BUY), the SL/TP must be set for the REMAINING position
+    // side, not the signal side. Fetch the actual position from the exchange
+    // to decide — if a position exists, its side takes precedence.
+    let side = signal.type as 'BUY' | 'SELL';
+    try {
+      const positions = await this.connector.fetchOpenPositions(signal.symbol);
+      const existing = positions.find((p) => p.size > 0);
+      if (existing) {
+        side = existing.side;
+      }
+    } catch {
+      logger.warn('placeProtectiveOrders: unable to fetch position, using signal type', {
         symbol: signal.symbol,
       });
     }
