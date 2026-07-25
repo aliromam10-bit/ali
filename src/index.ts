@@ -34,6 +34,8 @@ import { VolumeBreakoutStrategy } from './strategy/volume-breakout';
 import { MultiTimeframeConfirmationStrategy } from './strategy/multi-timeframe';
 import { MultiTimeframeV2Strategy } from './strategy/multi-timeframe-v2';
 import { ConfirmationStrategy } from './strategy/confirmations';
+import { CandlePatternStrategy } from './strategy/candle-patterns-strategy';
+import { ChartPatternStrategy } from './strategy/chart-patterns-strategy';
 import { RiskManager } from './risk';
 import { OrderExecutor } from './execution';
 import { DashboardServer } from './dashboard';
@@ -238,6 +240,8 @@ async function main() {
     new MultiTimeframeConfirmationStrategy(connector, tradingConfig),
     new MultiTimeframeV2Strategy(connector, tradingConfig),
     new ConfirmationStrategy(),
+    new CandlePatternStrategy(),
+    new ChartPatternStrategy(),
     ...libraryStrategies,
   ];
 

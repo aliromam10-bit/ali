@@ -21,6 +21,8 @@ export { ObvConfirmationStrategy } from './obv-confirmation';
 export { VolumeBreakoutStrategy } from './volume-breakout';
 export { MultiTimeframeConfirmationStrategy } from './multi-timeframe';
 export { MultiTimeframeV2Strategy } from './multi-timeframe-v2';
+export { CandlePatternStrategy } from './candle-patterns-strategy';
+export { ChartPatternStrategy } from './chart-patterns-strategy';
 
 export {
   ema,

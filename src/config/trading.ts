@@ -11,12 +11,14 @@ export const TREND_STRATEGIES = [
   'multi_timeframe',
   'multi_timeframe_v2',
   'roc_momentum',
+  'chart_pattern',
 ];
 export const MEAN_REVERSION_STRATEGIES = [
   'rsi_mean_reversion',
   'bollinger_reversion',
   'vwap_reversion',
   'stochastic_momentum',
+  'candle_pattern',
 ];
 export const VOLATILITY_STRATEGIES = ['volatility_contraction'];
 
@@ -70,6 +72,8 @@ export const defaultTradingConfig: TradingConfig = {
     { name: 'multi_timeframe', weight: 1.3 },
     { name: 'multi_timeframe_v2', weight: 1.4 },
     { name: 'confirmation_engine', weight: 3.0 },
+    { name: 'candle_pattern', weight: 1.0 },
+    { name: 'chart_pattern', weight: 1.0 },
     { name: 'scalping', weight: 0.8 },
     { name: 'range_breakout', weight: 0.8 },
     { name: 'zscore_reversion', weight: 0.7 },
