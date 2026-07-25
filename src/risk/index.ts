@@ -1034,7 +1034,7 @@ export class RiskManager {
   ): number {
     const riskDistance = Math.abs(entryPrice - stopLoss);
     const rewardDistance = Math.abs(takeProfit - entryPrice);
-    if (riskDistance === 0) return 0;
+    if (!isFinite(riskDistance) || !isFinite(rewardDistance) || riskDistance === 0) return 0;
     return +(rewardDistance / riskDistance).toFixed(2);
   }
 
