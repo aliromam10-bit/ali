@@ -463,7 +463,7 @@ export class BybitConnector {
         message: `SL ${stopLossPrice} / TP ${takeProfitPrice} set on ${symbol}`,
       };
     } catch (err) {
-      const msg = (err as Error).message;
+      const msg = (err as Error)?.message ?? '';
 
       // retCode 34040 = "not modified" — SL/TP already at those values, treat as success
       if (msg.includes('34040')) {
