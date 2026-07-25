@@ -238,6 +238,7 @@ async function main() {
     new MultiTimeframeConfirmationStrategy(connector, tradingConfig),
     new MultiTimeframeV2Strategy(connector, tradingConfig),
     new ConfirmationStrategy(),
+    ...libraryStrategies,
   ];
 
   // Reference symbol for dashboard display and backtesting
@@ -290,13 +291,6 @@ async function main() {
     categoriesByStrategy,
   });
   alphaPulse.init();
-  for (const s of libraryStrategies) {
-    alphaPulse.registerCandidate(
-      s,
-      libraryCategories[s.name] ?? ['experimental'],
-      `Library: ${s.name}`,
-    );
-  }
 
   // --- Learning Engine (self-improvement) ------------------------------------
   const learningEngine = new LearningEngine(engine);

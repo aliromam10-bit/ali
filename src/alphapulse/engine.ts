@@ -81,7 +81,14 @@ export class AlphaPulse {
   init(): void {
     this.versionStore.load(this.registry);
     for (const name of this.engine.getStrategyNames()) {
-      if (this.registry.getLatest(name)) continue;
+      const existing = this.registry.getLatest(name);
+      if (existing) {
+        if (existing.status === 'disabled') {
+          this.registry.setStatus(name, existing.version, 'active');
+          this.engine.setEnabled(name, true);
+        }
+        continue;
+      }
       this.registry.register({
         name,
         version: 1,
@@ -300,7 +307,7 @@ export class AlphaPulse {
     }
   }
 
-  /** Rank all strategies and auto-disable the weakest while keeping a safety floor. */
+  /** Adjust strategy weights based on AlphaPulse composite scores (never disables). */
   private rebalanceStrategies(): void {
     const ranked = rankStrategies(
       this.registry
@@ -315,59 +322,12 @@ export class AlphaPulse {
     );
     if (ranked.length === 0) return;
 
-    const best = ranked[0].score;
-    this.prevBestScore = best;
+    this.prevBestScore = ranked[0].score;
 
-    const active = this.registry.listActive();
-    const toDisable: StrategyMeta[] = [];
-    for (const m of active) {
-      const score = m.metrics?.compositeScore ?? 0;
-      if (score < this.config.minActiveScore) toDisable.push(m);
-    }
-
-    // Never disable below the safety floor (keep the market tradable).
-    while (
-      active.length - toDisable.length < this.config.minActiveStrategies &&
-      toDisable.length > 0
-    ) {
-      toDisable.pop();
-    }
-
-    for (const m of toDisable) {
-      this.registry.setStatus(m.name, m.version, 'disabled');
-      this.engine.setEnabled(m.name, false);
-      this.versionStore.recordEvolution({
-        timestamp: Date.now(),
-        type: 'disable',
-        name: m.name,
-        version: m.version,
-        parentVersion: m.parentVersion,
-        lineage: m.lineage,
-        reason: `composite score ${m.metrics?.compositeScore ?? 0} < ${this.config.minActiveScore}`,
-      });
-      this.feed.push(
-        'ALPHAPULSE',
-        `⏸ Disabled weak strategy ${m.name} (score ${m.metrics?.compositeScore ?? 0})`,
-        this.config.symbol,
-      );
-    }
-
-    // Feed live strategy weighting from AlphaPulse's composite scores. A
-    // strategy's consensus weight is scaled by how it performs relative to the
-    // activation floor: score == floor → 1.0x, score == 1.0 (best possible) →
-    // 1.5x, score well below floor but still active (safety floor) → down to
-    // 0.5x. Strategies with no metrics yet keep their configured weight. This
-    // makes well-performing strategies gain influence over time, not just get
-    // enabled/disabled.
     const floor = this.config.minActiveScore;
     for (const m of this.registry.list()) {
-      if (m.status === 'disabled') {
-        this.engine.setWeight(m.name, 0.1);
-        continue;
-      }
-      if (m.metrics == null) continue; // not enough data yet — leave as configured
+      if (m.metrics == null) continue;
       const score = m.metrics.compositeScore;
-      // Linear map: floor→1.0, 1.0→1.5, and clamp the low side at 0.5.
       const ratio =
         floor > 0 && floor < 1
           ? score < floor
