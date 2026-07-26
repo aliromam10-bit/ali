@@ -111,6 +111,7 @@ async function main() {
     Leverage: `${riskConfig.leverage}x`,
     'Capital allocation %': `${riskConfig.capitalAllocationPercent}%`,
     'Min position value USD': `$${riskConfig.minPositionSizeUsd}`,
+    'Max position value USD': `$${riskConfig.maxPositionValueUsd}`,
   });
   if (config.bybit.demo && minConfidenceLoaded >= 0.85) {
     logger.error(

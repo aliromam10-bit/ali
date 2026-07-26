@@ -410,6 +410,14 @@ export class RiskManager {
       return { approved: false, reason };
     }
 
+    if (this.config.maxPositionValueUsd > 0 && positionValueUsd > this.config.maxPositionValueUsd) {
+      const reason = `position value $${positionValueUsd.toFixed(2)} exceeds max $${this.config.maxPositionValueUsd.toFixed(2)}`;
+      this.feed.push('RISK', `❌ Risk manager REJECTED — ${reason}`, signal.symbol);
+      logger.info('RISK CHECK', { symbol: signal.symbol, approved: false, reason });
+      logRiskRejection({ reason: 'exceeds_max_position_value', signalType: signal.type, symbol: signal.symbol });
+      return { approved: false, reason };
+    }
+
     const rewardRisk = this.computeRewardRisk(signal.type, entryPrice, stopLoss, takeProfit);
     if (rewardRisk < this.config.minRewardRiskRatio) {
       const reason = `reward:risk ${rewardRisk.toFixed(2)}:1 below minimum ${this.config.minRewardRiskRatio}:1`;

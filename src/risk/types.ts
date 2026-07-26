@@ -7,6 +7,9 @@ export interface RiskConfig {
   defaultStopLossPercent: number;
   minConfidence: number;
   minPositionSizeUsd: number;
+  /** Maximum position value in USD (positionSize × entryPrice). Trades exceeding this are rejected.
+   *  Default 15 = $3 margin at 5x leverage (demo learning mode). Set higher or 0 to disable. */
+  maxPositionValueUsd: number;
   leverage: number;
   /** Minimum reward:risk ratio (TP distance / SL distance). Below this a trade is rejected. */
   minRewardRiskRatio: number;
@@ -79,6 +82,7 @@ export const defaultRiskConfig: RiskConfig = {
   defaultStopLossPercent: 0.02,
   minConfidence: 0.85,
   minPositionSizeUsd: 0.5,
+  maxPositionValueUsd: 15,
   leverage: 5,
   minRewardRiskRatio: 2,
   maxSpreadPercent: 0.1,
