@@ -765,6 +765,15 @@ async function main() {
           );
           for (const p of openPositions) {
             tradeGuard.markSyncedPosition(p.symbol, p.side);
+            const lastVote = lastVoteBySymbol.get(p.symbol);
+            if (lastVote?.auditRecord?.individualVotes?.length) {
+              positionContributingStrategies.set(
+                p.symbol,
+                lastVote.auditRecord.individualVotes
+                  .filter((v) => v.signal?.type === p.side)
+                  .map((v) => v.strategy),
+              );
+            }
           }
           if (synced > 0) {
             startupLog.push(`✓ Synced ${synced} open position(s) from previous session`);
@@ -889,6 +898,15 @@ async function main() {
         if (synced > 0) {
           for (const p of exchangePositions) {
             tradeGuard.markSyncedPosition(p.symbol, p.side);
+            const lastVote = lastVoteBySymbol.get(p.symbol);
+            if (lastVote?.auditRecord?.individualVotes?.length) {
+              positionContributingStrategies.set(
+                p.symbol,
+                lastVote.auditRecord.individualVotes
+                  .filter((v) => v.signal?.type === p.side)
+                  .map((v) => v.strategy),
+              );
+            }
           }
           dashboard.setOpenPositions(riskManager.getOpenPositions());
         }

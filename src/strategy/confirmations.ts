@@ -38,7 +38,7 @@ export interface Swing {
   price: number;
 }
 
-const MIN_CONFIRMATIONS = 7;
+const MIN_CONFIRMATIONS = 5;
 const MIN_CONFIDENCE = 0.6;
 
 export function toSeries(candles: RawCandle[]): Series {
