@@ -82,7 +82,7 @@ export const defaultRiskConfig: RiskConfig = {
   defaultStopLossPercent: 0.02,
   minConfidence: 0.85,
   minPositionSizeUsd: 0.5,
-  maxPositionValueUsd: 15,
+  maxPositionValueUsd: 45,
   leverage: 5,
   minRewardRiskRatio: 2,
   maxSpreadPercent: 0.1,

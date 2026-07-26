@@ -19,7 +19,7 @@ export interface AppConfig {
   allowedSymbols: string[];
 }
 
-export const MAX_LEVERAGE = 10;
+export const MAX_LEVERAGE = 15;
 
 export function loadConfig(): AppConfig {
   const env = getEnvConfig();
