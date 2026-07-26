@@ -1407,6 +1407,16 @@ async function main() {
           continue;
         }
 
+        const existingPosition = riskManager.getOpenPositions().find((p) => p.symbol === symbol);
+        if (existingPosition) {
+          logger.warn('>>> LIVE TRACE: DUPLICATE POSITION BLOCKED', {
+            symbol,
+            existingSide: existingPosition.side,
+            newSide: riskResult.approvedSignal.type,
+          });
+          continue;
+        }
+
         logger.info('>>> LIVE TRACE: SENDING ORDER TO BYBIT', {
           coin: symbol,
           side: riskResult.approvedSignal.type,
