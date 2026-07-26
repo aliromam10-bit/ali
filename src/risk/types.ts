@@ -74,7 +74,7 @@ export interface RiskConfig {
 //  - SL/TP forced 1:2 minimum; trailing stop + BE-after-1R handled by position monitor.
 export const defaultRiskConfig: RiskConfig = {
   maxRiskPerTrade: 0.01,
-  maxDailyLoss: 0.05,
+  maxDailyLoss: 0.20,
   maxOpenPositions: 3,
   defaultStopLossPercent: 0.02,
   minConfidence: 0.85,
@@ -83,7 +83,7 @@ export const defaultRiskConfig: RiskConfig = {
   minRewardRiskRatio: 2,
   maxSpreadPercent: 0.1,
   capitalAllocationPercent: 100,
-  haltAfterConsecutiveLosses: 0,
+  haltAfterConsecutiveLosses: 5,
   haltUntilNextUtcDay: true,
   dynamicStopLoss: 'atr',
   atrStopMultiplier: 1.5,

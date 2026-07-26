@@ -8,7 +8,7 @@ export interface AppSettings {
   capitalAllocationPercent: number;
 }
 
-const DEFAULT_SETTINGS: AppSettings = { capitalAllocationPercent: 10 };
+const DEFAULT_SETTINGS: AppSettings = { capitalAllocationPercent: 100 };
 
 const SETTINGS_DIR = getDataDir();
 const SETTINGS_FILE = path.join(SETTINGS_DIR, 'settings.json');

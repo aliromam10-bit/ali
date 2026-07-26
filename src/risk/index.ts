@@ -683,10 +683,23 @@ export class RiskManager {
     totalEquity: number;
     availableBalance: number;
     walletBalance: number;
+    usdtAvailable: number;
+    usdcAvailable: number;
+    availableUsd: number;
   } | null> {
     try {
       const raw = await this.connector.fetchBalance();
-      return RiskManager.parseBybitBalance(raw);
+      const parsed = RiskManager.parseBybitBalance(raw);
+      logger.info('BALANCE DEBUG: getBalance full parse', {
+        totalEquity: parsed?.totalEquity,
+        availableBalance: parsed?.availableBalance,
+        walletBalance: parsed?.walletBalance,
+        usdtAvailable: parsed?.usdtAvailable,
+        usdcAvailable: parsed?.usdcAvailable,
+        availableUsd: parsed?.availableUsd,
+        tradeCapitalEnv: process.env.TRADE_CAPITAL || '(not set)',
+      });
+      return parsed;
     } catch (err) {
       logger.error('getBalance failed', { error: (err as Error).message });
       return null;
@@ -703,6 +716,9 @@ export class RiskManager {
     totalEquity: number;
     availableBalance: number;
     walletBalance: number;
+    usdtAvailable: number;
+    usdcAvailable: number;
+    availableUsd: number;
   } | null {
     return BybitConnector.parseBybitBalance(raw);
   }
@@ -1142,6 +1158,7 @@ export class RiskManager {
     if (fixedCapital) {
       const cap = Number(fixedCapital);
       if (Number.isFinite(cap) && cap > 0) {
+        logger.info('BALANCE DEBUG: using TRADE_CAPITAL env override', { fixedCapital, cap });
         this.balanceCache = { value: cap, ts: Date.now() };
         return cap;
       }
@@ -1154,6 +1171,14 @@ export class RiskManager {
     try {
       const balance = await this.connector.fetchBalance();
       const parsed = RiskManager.parseBybitBalance(balance);
+      logger.info('BALANCE DEBUG: fetchUsdtBalance raw parse', {
+        totalEquity: parsed?.totalEquity,
+        availableBalance: parsed?.availableBalance,
+        walletBalance: parsed?.walletBalance,
+        usdtAvailable: parsed?.usdtAvailable,
+        usdcAvailable: parsed?.usdcAvailable,
+        availableUsd: parsed?.availableUsd,
+      });
       // Position sizing MUST be based on TOTAL account equity, not the free
       // (available) USDT balance. Free balance collapses to a few dollars once
       // capital is locked in open positions / margin, which made allocatedCapital
