@@ -26,7 +26,7 @@ export interface ScannerConfig {
 export const defaultScannerConfig: ScannerConfig = {
   refreshMarketsIntervalMs: 60 * 60 * 1000,
   scanIntervalMs: 30_000,
-  minVolume24h: 100_000,
+  minVolume24h: 10_000,
   minAgeHours: 48,
   maxConcurrency: 5,
 };
