@@ -51,12 +51,15 @@ export class LearningEngine {
     // memory. Without this, multi-strategy trades only ever update the lead
     // strategy and the rest of the contributing strategies never learn.
     const strategies = new Set<string>(result.contributingStrategies ?? []);
-    if (result.strategy && result.strategy !== 'unknown') strategies.add(result.strategy);
-    if (strategies.size === 0) strategies.add('unknown');
+    if (result.strategy && result.strategy !== 'unknown' && result.strategy !== 'engine_vote') strategies.add(result.strategy);
+    if (strategies.size === 0) strategies.add('engine_vote');
 
     for (const strategy of strategies) {
-      const perf = this.engine.getStrategyPerformances().find((p) => p.strategy === strategy);
-      if (!perf) continue;
+      let perf = this.engine.getStrategyPerformances().find((p) => p.strategy === strategy);
+      if (!perf) {
+        perf = this.engine.getStrategyPerformances().find((p) => p.strategy === 'engine_vote');
+        if (!perf) continue;
+      }
 
       const record: PerformanceRecord = {
         timestamp: Date.now(),

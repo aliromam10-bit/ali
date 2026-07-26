@@ -381,7 +381,10 @@ export class StrategyEngine {
     const isProfitable = result.pnl > 0;
     const isBreakeven = result.pnl === 0;
 
-    for (const s of result.contributingStrategies) {
+    const strats = result.contributingStrategies.length > 0
+      ? result.contributingStrategies
+      : ['engine_vote'];
+    for (const s of strats) {
       const perf = this.strategyPerformances.get(s);
       if (!perf) continue;
 

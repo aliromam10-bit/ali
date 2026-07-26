@@ -668,6 +668,7 @@ async function main() {
           .map((v) => v.strategy);
       }
     }
+    if (contributingStrategies.length === 0) contributingStrategies = ['engine_vote'];
 
     const isProfitable = pnl > 0;
     const winLossReason =
@@ -701,7 +702,7 @@ async function main() {
     };
     engine.recordTradeResult(tradeResult);
     alphaPulse.recordLiveTrade(tradeResult);
-    const leadStrategy = tradeResult.contributingStrategies[0] || 'unknown';
+    const leadStrategy = tradeResult.contributingStrategies[0] || 'engine_vote';
     learningEngine.recordTradeResult({
       strategy: leadStrategy,
       contributingStrategies: tradeResult.contributingStrategies,
