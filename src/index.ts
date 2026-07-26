@@ -716,6 +716,14 @@ async function main() {
     tradeJournal.recordTrade(tradeResult);
     appendTrade(tradeResult);
     lastTradeTimestamp = Date.now();
+    logger.info('LEARNING RECORDED', {
+      symbol,
+      pnl,
+      pnlPercent,
+      reason: exitReason,
+      strategies: contributingStrategies,
+      isProfitable,
+    });
   }
 
   // --- Startup connection & leverage -----------------------------------------
