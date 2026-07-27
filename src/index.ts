@@ -62,6 +62,7 @@ import { PositionScaler } from './position/scaler';
 import { PerformanceAnalyticsService } from './analytics/performance';
 import { HealthCheck } from './health';
 import { runAdvancedAnalysis, computeConfidenceScore } from './analysis';
+import { OnChainScanner } from './onchain';
 
 const MAX_CONCURRENT_SCANS = 5;
 const SCAN_INTERVAL_MS = 5_000;
@@ -942,6 +943,8 @@ async function main() {
 
   // --- Start background services ---------------------------------------------
   await scanner.start();
+  const onChainSymbols = scanner.getTradableSymbols().map((m) => m.symbol);
+  OnChainScanner.getInstance().start(onChainSymbols);
   // TEMPORARY validation-only: open one real demo trade on the first tradable
   // USDC symbol to exercise the full open→SL/TP→close→learning pipeline.
   // Gated by ALPHA_VALIDATION=1; removed after validation.
@@ -1191,6 +1194,16 @@ async function main() {
           logger.debug('Manipulation risk too high, skipping', {
             symbol,
             riskScore: sanitizedData.manipulationReport?.combinedRiskScore,
+          });
+          continue;
+        }
+
+        const onChain = OnChainScanner.getInstance().getAssessment(symbol);
+        if (!onChain.pass && process.env.ALPHA_VALIDATION !== '1') {
+          logger.info('ON-CHAIN: trade blocked', {
+            symbol,
+            riskScore: onChain.riskScore,
+            reasons: onChain.reasons,
           });
           continue;
         }
@@ -1644,6 +1657,7 @@ async function main() {
     clearInterval(syncInterval);
 
     scanner.stop();
+    OnChainScanner.getInstance().stop();
     marketIntelligence.stop();
     learningEngine.stop();
     healthCheck.stop();
