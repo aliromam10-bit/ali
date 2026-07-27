@@ -805,11 +805,15 @@ async function main() {
             dashboard.setOpenPositions(riskManager.getOpenPositions());
             dashboard.setDailyPnl(riskManager.getDailyPnl());
             for (const pos of riskManager.getOpenPositions()) {
+              logger.info('PLACING SL/TP FOR SYNCED POSITION', {
+                symbol: pos.symbol,
+                sl: pos.stopLoss,
+                tp: pos.takeProfit,
+                side: pos.side,
+              });
               try {
                 const r = await connector.setTradingStop(pos.symbol, pos.stopLoss, pos.takeProfit, pos.side);
-                if (r.ok) {
-                  startupLog.push(`✓ SL/TP placed for ${pos.symbol}`);
-                }
+                startupLog.push(`✓ SL/TP ${r.ok ? 'placed' : 'already set'} for ${pos.symbol}`);
               } catch (e) {
                 logger.warn('Failed to place SL/TP for synced position', {
                   symbol: pos.symbol,
