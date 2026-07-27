@@ -132,21 +132,31 @@ export class OnChainScanner {
         reasons.push(`Whale activity $${(totalWhaleValue / 1_000).toFixed(0)}K last hour`);
       }
 
-      const exchangeBound = recentWhaleTxs.filter((tx) => {
-        const toLower = tx.to.toLowerCase();
-        const fromLower = tx.from.toLowerCase();
-        return KNOWN_EXCHANGE_DEPOSIT_WALLETS.some(
-          (w) => toLower === w.address.toLowerCase() || fromLower === w.address.toLowerCase(),
-        );
-      });
+      const exchangeAddresses = KNOWN_EXCHANGE_DEPOSIT_WALLETS.map((w) => w.address.toLowerCase());
+      const toExchange = recentWhaleTxs.filter((tx) =>
+        exchangeAddresses.includes(tx.to.toLowerCase()),
+      );
+      const fromExchange = recentWhaleTxs.filter((tx) =>
+        exchangeAddresses.includes(tx.from.toLowerCase()),
+      );
 
-      if (exchangeBound.length > 0) {
-        riskScore += 20;
-        reasons.push(`${exchangeBound.length} exchange-bound whale tx`);
+      if (toExchange.length > 0) {
+        const totalInflow = toExchange.reduce((s, tx) => s + tx.usdValue, 0);
+        riskScore += 25;
+        reasons.push(`${toExchange.length} whale→exchange tx ($${(totalInflow / 1_000).toFixed(0)}K inflow)`);
+      }
+
+      if (fromExchange.length > 0) {
+        reasons.push(`${fromExchange.length} exchange→whale tx (accumulation, no penalty)`);
+      }
+
+      if (totalWhaleValue > 100_000 && toExchange.length > 0) {
+        riskScore += 10;
+        reasons.push(`Whale+exchange compounding penalty`);
       }
     }
 
-    if (exchangeFlow && exchangeFlow.exchangeVolumeChange24h > 50) {
+    if (exchangeFlow && exchangeFlow.exchangeVolumeChange24h > 75) {
       riskScore += 10;
       reasons.push(`Bybit ${exchangeFlow.exchangeVolumeChange24h.toFixed(0)}% of global vol`);
     }

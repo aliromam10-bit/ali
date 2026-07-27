@@ -30,9 +30,9 @@ function isExchangeWallet(address: string): string | null {
 }
 
 const PRICE_ESTIMATES: Record<string, number> = {
-  ETH: 3100,
-  LINK: 14,
-  ONDO: 0.8,
+  ETH: 1900,
+  LINK: 8.5,
+  ONDO: 0.4,
 };
 
 function estimateUsdValue(amount: number, token: string): number {
