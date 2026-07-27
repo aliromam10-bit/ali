@@ -66,6 +66,8 @@ export interface RiskConfig {
    * production threshold. Ignored when `demo` is false.
    */
   minConfidenceDemo: number;
+  /** Minimum stop-loss distance as fraction of entry price (safety floor for dynamic stops). */
+  minStopPercent: number;
 }
 
 // Production defaults per the trading plan:
@@ -101,6 +103,7 @@ export const defaultRiskConfig: RiskConfig = {
   maxLosingTradesPerDay: 0,
   demo: true,
   minConfidenceDemo: 0.3,
+  minStopPercent: 0.01,
 };
 
 export interface RiskEvaluation {

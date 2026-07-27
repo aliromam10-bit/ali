@@ -352,30 +352,61 @@ export class BybitConnector {
   /** Fetches open positions for `symbol` (or all symbols) from Bybit. */
   async fetchOpenPositions(symbol?: string): Promise<OpenPosition[]> {
     try {
+      const params: Record<string, unknown> = { settleCoin: 'USDC' };
       const positions = await withRetry(() =>
-        this.exchange.fetchPositions(symbol ? [symbol] : undefined),
+        this.exchange.fetchPositions(symbol ? [symbol] : undefined, params),
       );
+      if (positions.length === 0 && !symbol) {
+        const allPositions = await withRetry(() =>
+          this.exchange.fetchPositions(),
+        );
+        if (allPositions.length > 0) {
+          logger.info('fetchOpenPositions: found positions without settleCoin filter', {
+            count: allPositions.length,
+            firstSymbols: allPositions.slice(0, 3).map((p: any) => `${p.symbol ?? p.info?.symbol} contracts=${p.contracts ?? p.info?.size} side=${p.side ?? p.info?.side}`),
+          });
+        }
+      }
       const result: OpenPosition[] = [];
       for (const p of positions) {
-        const size = Number(
+        const rawContracts = Number(
           (p as any).contracts ?? (p as any).info?.size ?? (p as any).info?.qty ?? 0,
         );
-        if (!Number.isFinite(size) || size <= 0) continue;
+        if (!Number.isFinite(rawContracts) || rawContracts === 0) continue;
+        const size = Math.abs(rawContracts);
         const sym = (p as any).symbol ?? (p as any).info?.symbol;
         if (!sym) continue;
-        const rawSide = String((p as any).side ?? '').toLowerCase();
+        const side = rawContracts < 0 ? 'SELL' : 'BUY';
         result.push({
           symbol: sym,
-          side: rawSide === 'short' || rawSide === 'sell' ? 'SELL' : 'BUY',
+          side,
           size,
           entryPrice: Number((p as any).entryPrice ?? (p as any).info?.avgPrice ?? 0),
           leverage: Number((p as any).leverage ?? (p as any).info?.leverage ?? 0),
           notional: Number((p as any).notional ?? (p as any).info?.positionValue ?? 0),
         });
       }
+      logger.info('fetchOpenPositions result', { count: result.length, symbols: result.map(r => `${r.symbol}[${r.side}]${r.size}`) });
       return result;
     } catch (err) {
       logger.error('fetchOpenPositions failed', { error: (err as Error).message });
+      if (!symbol) {
+        try {
+          const allPositions = await withRetry(() => this.exchange.fetchPositions());
+          logger.info('fetchOpenPositions fallback', { count: allPositions.length, raw: JSON.stringify(allPositions.slice(0, 3).map((p: any) => ({ symbol: p.symbol, contracts: p.contracts, side: p.side }))) });
+          const result: OpenPosition[] = [];
+          for (const p of allPositions) {
+            const rawContracts = Number(p.contracts ?? p.info?.size ?? p.info?.qty ?? 0);
+            if (!Number.isFinite(rawContracts) || rawContracts === 0) continue;
+            const size = Math.abs(rawContracts);
+            const sym = p.symbol ?? p.info?.symbol;
+            if (!sym) continue;
+            result.push({ symbol: sym, side: rawContracts < 0 ? 'SELL' : 'BUY', size, entryPrice: Number(p.entryPrice ?? p.info?.avgPrice ?? 0), leverage: Number(p.leverage ?? p.info?.leverage ?? 0), notional: Number(p.notional ?? p.info?.positionValue ?? 0) });
+          }
+          logger.info('fetchOpenPositions fallback result', { count: result.length, symbols: result.map(r => `${r.symbol}[${r.side}]${r.size}`) });
+          return result;
+        } catch { return []; }
+      }
       return [];
     }
   }

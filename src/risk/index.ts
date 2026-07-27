@@ -688,6 +688,8 @@ export class RiskManager {
     return { ...this.config };
   }
 
+  private balanceFullCache: { value: { totalEquity: number; availableBalance: number; walletBalance: number; usdtAvailable: number; usdcAvailable: number; availableUsd: number } | null; ts: number } | null = null;
+
   async getBalance(): Promise<{
     totalEquity: number;
     availableBalance: number;
@@ -696,10 +698,15 @@ export class RiskManager {
     usdcAvailable: number;
     availableUsd: number;
   } | null> {
+    const now = Date.now();
+    if (this.balanceFullCache && now - this.balanceFullCache.ts < RiskManager.BALANCE_TTL_MS) {
+      return this.balanceFullCache.value;
+    }
     try {
       const raw = await this.connector.fetchBalance();
       const parsed = RiskManager.parseBybitBalance(raw);
-      logger.info('BALANCE DEBUG: getBalance full parse', {
+      this.balanceFullCache = { value: parsed, ts: Date.now() };
+      logger.debug('BALANCE DEBUG: getBalance full parse', {
         totalEquity: parsed?.totalEquity,
         availableBalance: parsed?.availableBalance,
         walletBalance: parsed?.walletBalance,
@@ -1018,6 +1025,7 @@ export class RiskManager {
       close: ctx?.close,
       atrMultiplier: this.config.atrStopMultiplier,
       maxStopPercent: this.config.defaultStopLossPercent * 2.5,
+      minStopPercent: this.config.minStopPercent,
     };
     if (this.config.dynamicStopLoss === 'atr') {
       return computeAtrStopLoss(common);
@@ -1193,7 +1201,7 @@ export class RiskManager {
     if (fixedCapital) {
       const cap = Number(fixedCapital);
       if (Number.isFinite(cap) && cap > 0) {
-        logger.info('BALANCE DEBUG: using TRADE_CAPITAL env override', { fixedCapital, cap });
+        logger.debug('BALANCE DEBUG: using TRADE_CAPITAL env override', { fixedCapital, cap });
         this.balanceCache = { value: cap, ts: Date.now() };
         return cap;
       }
@@ -1206,7 +1214,7 @@ export class RiskManager {
     try {
       const balance = await this.connector.fetchBalance();
       const parsed = RiskManager.parseBybitBalance(balance);
-      logger.info('BALANCE DEBUG: fetchUsdtBalance raw parse', {
+      logger.debug('BALANCE DEBUG: fetchUsdtBalance raw parse', {
         totalEquity: parsed?.totalEquity,
         availableBalance: parsed?.availableBalance,
         walletBalance: parsed?.walletBalance,

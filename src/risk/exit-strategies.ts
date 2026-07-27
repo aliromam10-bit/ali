@@ -85,7 +85,7 @@ export function computeAtrStopLoss(input: DynamicSlInput): number {
     currentPrice,
     atrMultiplier = 1.5,
     maxStopPercent = 0.1,
-    minStopPercent = 0.002,
+    minStopPercent = 0.01,
   } = input;
   const atrVal = resolveAtr(input);
   const ref = currentPrice > 0 ? currentPrice : entryPrice;
@@ -105,7 +105,7 @@ export function computeAtrStopLoss(input: DynamicSlInput): number {
  * stop: higher volatility → wider stop, but never beyond the safety ceiling.
  */
 export function computeVolatilityStopLoss(input: DynamicSlInput): number {
-  const { side, entryPrice, currentPrice, maxStopPercent = 0.1, minStopPercent = 0.002 } = input;
+  const { side, entryPrice, currentPrice, maxStopPercent = 0.1, minStopPercent = 0.01 } = input;
   const atrVal = resolveAtr(input);
   const ref = currentPrice > 0 ? currentPrice : entryPrice;
   if (atrVal <= 0 || ref <= 0) {

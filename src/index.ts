@@ -1381,20 +1381,16 @@ async function main() {
           continue;
         }
 
-        const candlesForRisk = sanitizedData.candles;
-        const highsForRisk = candlesForRisk.map((c) => c.high);
-        const lowsForRisk = candlesForRisk.map((c) => c.low);
-        const closesForRisk = candlesForRisk.map((c) => c.close);
-        // Precompute ATR so the dynamic stop-loss / take-profit logic can use a
-        // ready scalar instead of recomputing it from the raw arrays each call.
+        // Use 15-minute candles for stop-loss ATR calculation (more stable than 1m)
+        const raw15m = await connector.fetchOHLCV(symbol, '15m', 50);
+        const highsForRisk = raw15m.map((c: any) => c[2]);
+        const lowsForRisk = raw15m.map((c: any) => c[3]);
+        const closesForRisk = raw15m.map((c: any) => c[4]);
         const atrSeries = computeAtr(highsForRisk, lowsForRisk, closesForRisk, 14);
         const atrValue = atrSeries.length > 0 ? atrSeries[atrSeries.length - 1] : undefined;
         const riskResult = await riskManager.evaluate(voteResult.signal, entryPrice, {
           spreadPercent,
           allowReverse: !!isReverse,
-          high: highsForRisk,
-          low: lowsForRisk,
-          close: closesForRisk,
           atrValue,
         });
 
