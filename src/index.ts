@@ -4,7 +4,7 @@ import { ReasoningFeed } from './reasoning/feed';
 import { loadConfig } from './config';
 import { loadSettings, saveSettings } from './config/settings';
 import { validateAndExitOnFailure } from './config/validator';
-import { defaultRiskConfig, type TradeRecord, type ApprovedTradeSignal } from './risk/types';
+import { defaultRiskConfig, type TradeRecord } from './risk/types';
 import { type TradeSignal } from './strategy/types';
 import { defaultTradingConfig, type TradingConfig } from './config/trading';
 import { BybitConnector } from './exchange';
@@ -947,21 +947,10 @@ async function main() {
             try {
               const pos = riskManager.getPosition(p.symbol);
               if (pos && pos.stopLoss && pos.takeProfit) {
-                const signal: ApprovedTradeSignal = {
-                  symbol: pos.symbol,
-                  type: pos.side,
-                  positionSize: pos.positionSize,
-                  stopLoss: pos.stopLoss,
-                  takeProfit: pos.takeProfit,
-                  riskAmount: 0,
-                  timestamp: Date.now(),
-                  strategy: 'risk_sync',
-                  confidence: 1,
-                  reason: 'placed during periodic position sync',
-                  metadata: {},
-                };
-                await executor.placeProtectiveOrders(signal, pos.positionSize);
-                logger.info('SL/TP placed for synced position', { symbol: p.symbol });
+                const r = await connector.setTradingStop(pos.symbol, pos.stopLoss, pos.takeProfit, pos.side);
+                if (r.ok) {
+                  logger.info('SL/TP placed for synced position', { symbol: p.symbol });
+                }
               }
             } catch (e) {
               logger.warn('Failed to place SL/TP for synced position', {
