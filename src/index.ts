@@ -1424,11 +1424,11 @@ async function main() {
           continue;
         }
 
-        const existingPosition = riskManager.getOpenPositions().find((p) => p.symbol === symbol);
-        if (existingPosition) {
+        const openPosForSymbol = riskManager.getOpenPositions().find((p) => p.symbol === symbol);
+        if (openPosForSymbol) {
           logger.warn('>>> LIVE TRACE: DUPLICATE POSITION BLOCKED', {
             symbol,
-            existingSide: existingPosition.side,
+            existingSide: openPosForSymbol.side,
             newSide: riskResult.approvedSignal.type,
           });
           continue;

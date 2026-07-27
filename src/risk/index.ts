@@ -259,8 +259,9 @@ export class RiskManager {
       }
     }
 
-    const stopLoss = this.resolveStopLoss(signal.type, entryPrice, ctx);
-    const takeProfit = this.resolveTakeProfit(signal.type, entryPrice, stopLoss, ctx);
+    const signalSide = signal.type === 'BUY' ? 'BUY' : 'SELL';
+    const stopLoss = this.resolveStopLoss(signalSide, entryPrice, ctx);
+    const takeProfit = this.resolveTakeProfit(signalSide, entryPrice, stopLoss, ctx);
     const riskAmount = allocated * this.config.maxRiskPerTrade;
 
     // Fetch real exchange contract filters so we size to a quantity the
