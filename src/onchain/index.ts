@@ -63,6 +63,7 @@ export class OnChainScanner {
   }
 
   private async poll(): Promise<void> {
+    logger.info('OnChainScanner: poll cycle starting', { symbols: this.tradableSymbols.length });
     for (const symbol of this.tradableSymbols) {
       try {
         const wallets = getWalletsForSymbol(symbol);
@@ -104,6 +105,7 @@ export class OnChainScanner {
 
       await sleep(500);
     }
+    logger.info('OnChainScanner: poll cycle complete');
   }
 
   private computeRiskScore(
