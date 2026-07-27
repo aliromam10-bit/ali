@@ -97,7 +97,12 @@ export class MarketScanner {
     return this.tradableSymbols.some((m) => m.symbol === symbol);
   }
 
+  private refreshing = false;
+  private scanning = false;
+
   private async refreshMarkets(): Promise<void> {
+    if (this.refreshing) return;
+    this.refreshing = true;
     try {
       const tickers = await this.connector.fetchTickers();
       const markets = await this.connector.fetchMarkets();
@@ -203,12 +208,16 @@ export class MarketScanner {
       );
     } catch (err) {
       logger.error('MarketScanner: refresh failed', { error: (err as Error).message });
+    } finally {
+      this.refreshing = false;
     }
   }
 
   private async runScan(): Promise<void> {
+    if (this.scanning) return;
+    this.scanning = true;
     try {
-      const symbols = this.tradableSymbols;
+      const symbols = this.tradableSymbols.slice();
       if (symbols.length === 0) return;
 
       const updated: MarketInfo[] = [];
@@ -233,6 +242,8 @@ export class MarketScanner {
       }
     } catch (err) {
       logger.error('MarketScanner: scan cycle error', { error: (err as Error).message });
+    } finally {
+      this.scanning = false;
     }
   }
 

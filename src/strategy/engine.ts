@@ -171,6 +171,7 @@ export class StrategyEngine {
   }
 
   async evaluate(symbol: string, data: SanitizedData): Promise<VoteResult> {
+    if (!data.candles?.length) throw new Error(`No candle data for ${symbol}`);
     const regime = this.brain.detectRegimeForSymbol(symbol, data.candles);
     this.lastRegime = regime;
     const feed = ReasoningFeed.getInstance();
@@ -183,7 +184,7 @@ export class StrategyEngine {
     };
     feed.push(
       'BRAIN',
-      `🧠 Market regime: ${regimeEmoji[regime.regime] || '📊'} ${regime.regime.replace('_', ' ').toUpperCase()} (ADX: ${regime.adx.toFixed(1)}, BB width: ${(regime.bbWidth * 100).toFixed(1)}%, volatility: ${(regime.volatility * 100).toFixed(2)}%)`,
+      `🧠 Market regime: ${regimeEmoji[regime.regime] || '📊'} ${regime.regime.replace('_', ' ').toUpperCase()} (ADX: ${(regime.adx ?? 0).toFixed(1)}, BB width: ${((regime.bbWidth ?? 0) * 100).toFixed(1)}%, volatility: ${((regime.volatility ?? 0) * 100).toFixed(2)}%)`,
       symbol,
     );
 
@@ -404,7 +405,7 @@ export class StrategyEngine {
           // Increase confidence only for patterns that actually made money.
           perf.confidence = +Math.min(
             1.5,
-            perf.confidence + 0.05 + Math.min(result.pnlPercent, 0.01) * 2,
+            perf.confidence + 0.05 + Math.min(result.pnlPercent ?? 0, 0.01) * 2,
           ).toFixed(3);
         } else if (!isBreakeven) {
           // Reduce confidence for losing patterns (false signals).

@@ -788,7 +788,10 @@ export class RiskManager {
   private updateConsecutiveLosses(realizedPnl: number): void {
     if (realizedPnl > 0) {
       this.consecutiveLosses = 0;
-      if (this.halted && !this.config.haltUntilNextUtcDay) this.halted = false;
+      if (this.halted && this.haltReason === 'consecutive_losses' && !this.config.haltUntilNextUtcDay) {
+        this.halted = false;
+        this.haltReason = null;
+      }
       return;
     }
 

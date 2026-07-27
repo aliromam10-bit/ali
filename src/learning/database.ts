@@ -76,14 +76,7 @@ export class PerformanceDatabase {
     const strategyRecords = this.records.filter((r) => r.strategy === strategy).slice(-lookback);
     if (strategyRecords.length === 0) return null;
 
-    const latest = strategyRecords[strategyRecords.length - 1];
-    const recent = strategyRecords.slice(-10);
-    const recentWins = recent.filter((r) => r.wins > r.losses).length;
-
-    return {
-      ...latest,
-      winRate: recent.length > 0 ? recentWins / recent.length : latest.winRate,
-    };
+    return strategyRecords[strategyRecords.length - 1];
   }
 
   getAllStrategyStats(): Map<
@@ -170,13 +163,13 @@ export class PerformanceDatabase {
       const changesFile = path.join(this.dbPath, 'changes.json');
       const regimeFile = path.join(this.dbPath, 'regime.json');
 
-      fs.writeFileSync(recordsFile, JSON.stringify(this.records.slice(-500), null, 2));
-      fs.writeFileSync(changesFile, JSON.stringify(this.changes.slice(-200), null, 2));
-      fs.writeFileSync(regimeFile, JSON.stringify(this.regimeRecords.slice(-200), null, 2));
-
       this.records = this.records.slice(-500);
       this.changes = this.changes.slice(-200);
       this.regimeRecords = this.regimeRecords.slice(-200);
+
+      fs.writeFileSync(recordsFile, JSON.stringify(this.records, null, 2));
+      fs.writeFileSync(changesFile, JSON.stringify(this.changes, null, 2));
+      fs.writeFileSync(regimeFile, JSON.stringify(this.regimeRecords, null, 2));
     } catch (err) {
       logger.warn('Failed to save performance database', { error: (err as Error).message });
     }

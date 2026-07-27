@@ -81,7 +81,7 @@ export class LearningEngine {
           perf.grossProfit > 0 && perf.grossLoss > 0
             ? +(perf.grossProfit / perf.grossLoss).toFixed(4)
             : perf.grossProfit > 0
-              ? Infinity
+              ? 999999
               : perf.grossLoss > 0
                 ? 0
                 : 1,

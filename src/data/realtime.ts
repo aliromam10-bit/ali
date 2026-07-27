@@ -750,10 +750,11 @@ export class BybitRealtime {
       const currSize = parseFloat(item.size) || 0;
       if (currSize > 0) {
         this.prevPositionSizes.set(sym, currSize);
+        if (this.prevPositionSizes.size > BybitRealtime.MAX_POSITION_TRACKING) {
+          this.prevPositionSizes.clear();
+        }
       } else if (this.prevPositionSizes.has(sym)) {
         this.prevPositionSizes.delete(sym);
-      } else if (this.prevPositionSizes.size > BybitRealtime.MAX_POSITION_TRACKING) {
-        this.prevPositionSizes.clear();
       }
 
       if (prevSize > 0 && currSize === 0) {

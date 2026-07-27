@@ -335,7 +335,9 @@ export class AlphaPulse {
             : (score - floor) / (1 - floor)
           : 1;
       const multiplier = clamp(score < floor ? 0.5 + 0.5 * ratio : 1.0 + 0.5 * ratio, 0.5, 1.5);
-      const newWeight = +(this.engine.getBaseWeight(m.name) * multiplier).toFixed(2);
+      const baseWeight = this.engine.getBaseWeight(m.name);
+      if (baseWeight == null) continue;
+      const newWeight = +(baseWeight * multiplier).toFixed(2);
       this.engine.setWeight(m.name, newWeight);
     }
   }
@@ -364,13 +366,11 @@ export class AlphaPulse {
       if (this.candidates.size >= this.config.maxCandidates) return;
 
       const members: CompositeMember[] = [];
-      const perf = new Map<string, number>();
       for (const r of ranked) {
         const inst =
           this.registry.getInstance(r.name, r.version) ?? this.engine.getInstance(r.name);
         if (!inst) continue;
         members.push({ strategy: inst, weight: 1 });
-        perf.set(r.name, r.score);
       }
       if (members.length < 2) return;
 

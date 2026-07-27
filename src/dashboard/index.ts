@@ -632,7 +632,7 @@ export class DashboardServer {
 
   private handleKline(k: any): void {
     const ts = Math.floor(k.timestamp / 1000) * 1000;
-    const tf = k.interval || '1';
+    const tf = String(k.interval || '1');
 
     if (!this.candlesByTF.has(tf)) this.candlesByTF.set(tf, []);
     const arr = this.candlesByTF.get(tf)!;
@@ -817,7 +817,7 @@ export class DashboardServer {
     const grossProfit = trades.filter((t) => t.pnl > 0).reduce((s, t) => s + t.pnl, 0);
     const grossLoss = Math.abs(trades.filter((t) => t.pnl < 0).reduce((s, t) => s + t.pnl, 0));
     const profitFactor =
-      grossLoss > 0 ? +(grossProfit / grossLoss).toFixed(2) : grossProfit > 0 ? Infinity : 0;
+      grossLoss > 0 ? +(grossProfit / grossLoss).toFixed(2) : grossProfit > 0 ? 999999 : 0;
 
     // Max drawdown over the closed-trade equity curve.
     const totalPnl = trades.reduce((s, t) => s + t.pnl, 0);
@@ -968,14 +968,14 @@ export class DashboardServer {
           openInterest: (() => {
             if (!this.marketIntelligence) return 0;
             const d = this.marketIntelligence.getData();
-            if (!d) return 0;
+            if (!d?.openInterest) return 0;
             const btcOi = d.openInterest[`BTC${QUOTE}`] ?? d.openInterest['BTCUSD'] ?? 0;
             return btcOi;
           })(),
           liquidations: (() => {
             if (!this.marketIntelligence) return 0;
             const d = this.marketIntelligence.getData();
-            if (!d) return 0;
+            if (!d?.openInterest) return 0;
             return d.openInterest[`BTC${QUOTE}`] ? Math.round(d.openInterest[`BTC${QUOTE}`] * 0.001) : 0;
           })(),
           recentTrades: this.recentTrades.slice(0, 20),
@@ -1084,9 +1084,9 @@ export class DashboardServer {
           : null,
         journal: this.aiTradeJournal
           ? {
-              entries: this.aiTradeJournal.getEntries().slice(-10).reverse(),
-              featureStats: this.aiTradeJournal.featureStats().slice(0, 10),
-              stats: this.aiTradeJournal.getStats(),
+              entries: (this.aiTradeJournal.getEntries() ?? []).slice(-10).reverse(),
+              featureStats: (this.aiTradeJournal.featureStats() ?? []).slice(0, 10),
+              stats: this.aiTradeJournal.getStats() ?? {},
             }
           : null,
         performanceAnalytics: this.performanceAnalytics
@@ -1162,7 +1162,9 @@ export class DashboardServer {
       hasExecution: !!payload.data.execution,
     });
     for (const client of this.wss.clients) {
-      if (client.readyState === WebSocket.OPEN) client.send(msg);
+      if (client.readyState === WebSocket.OPEN) {
+        try { client.send(msg); } catch { /* skip dead client */ }
+      }
     }
   }
 

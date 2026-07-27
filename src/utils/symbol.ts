@@ -25,6 +25,7 @@ export function isCanonicalSymbol(raw: string): boolean {
 
 /** Extracts the base asset (e.g. "BTC") from any supported symbol spelling. */
 export function baseFromSymbol(raw: string): string {
+  if (!raw) return '';
   const bare = raw.replace(/[:/]/g, '');
   if (bare.endsWith(QUOTE)) return bare.slice(0, -QUOTE.length);
   if (bare.endsWith('PERP')) return bare.slice(0, -4);

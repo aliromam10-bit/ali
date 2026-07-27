@@ -204,7 +204,7 @@ export class PortfolioManager {
         reason: `portfolio risk ${state.portfolioRiskPercent.toFixed(0)}% exceeds limit`,
       };
     }
-    if (state.totalExposureUsd > this.maxTotalExposureUsd) {
+    if (this.maxTotalExposureUsd > 0 && state.totalExposureUsd > this.maxTotalExposureUsd) {
       return {
         allowed: false,
         reason: `total exposure $${state.totalExposureUsd.toFixed(0)} exceeds cap $${this.maxTotalExposureUsd.toFixed(0)}`,

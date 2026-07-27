@@ -537,7 +537,7 @@ async function main() {
       // didn't carry it, fall back to computing from the close price (markPrice
       // or avgPrice from the position update, then the live ticker).
       let rawPnl =
-        typeof evt.realisedPnl === 'number' && evt.realisedPnl !== 0 ? evt.realisedPnl : 0;
+        typeof evt.realisedPnl === 'number' ? evt.realisedPnl : 0;
       const closePrice =
         evt.markPrice && evt.markPrice > 0
           ? evt.markPrice
@@ -1139,6 +1139,14 @@ async function main() {
       }
       dashboard.setMultiSymbolAnalysis(symbolAnalyses);
 
+      // Refresh the portfolio total-exposure cap from live equity once per cycle
+      const portfolioBalance = await riskManager.getBalance();
+      if (portfolioBalance && typeof portfolioBalance.totalEquity === 'number') {
+        const allocated =
+          portfolioBalance.totalEquity * (riskConfig.capitalAllocationPercent / 100);
+        portfolio.setMaxTotalExposureUsd(allocated * riskConfig.leverage);
+      }
+
       // --- Evaluate each symbol sequentially for trade signals -----------------
       for (const entry of enriched) {
         if (!entry.data) continue;
@@ -1345,16 +1353,6 @@ async function main() {
           candlesCount: sanitizedData.candles.length,
         });
 
-        // Refresh the portfolio total-exposure cap from live equity BEFORE the
-        // guard checks it (the cap defaults to 0, so setting it after the check
-        // would permanently block every symbol on the first cycle).
-        const portfolioBalance = await riskManager.getBalance();
-        if (portfolioBalance?.totalEquity) {
-          const allocated =
-            portfolioBalance.totalEquity * (riskConfig.capitalAllocationPercent / 100);
-          portfolio.setMaxTotalExposureUsd(allocated * riskConfig.leverage);
-        }
-
         const portfolioCheck = await portfolio.canOpenNewPosition(symbol);
         if (!portfolioCheck.allowed) {
           logger.info('>>> LIVE TRACE: BLOCKED BY PORTFOLIO', {
@@ -1528,25 +1526,44 @@ async function main() {
         tradingConfig.demoTrainingTradeTimeoutMs > 0 &&
         Date.now() - lastTradeTimestamp > tradingConfig.demoTrainingTradeTimeoutMs
       ) {
-        const trainingSide = Math.random() > 0.5 ? 'BUY' : 'SELL';
+        const trainingSide = (Date.now() % 2 === 0) ? 'BUY' : 'SELL';
         try {
-          await executor.manualMarketOrder(
+          const result = await executor.manualMarketOrder(
             referenceSymbol,
             trainingSide,
             tradingConfig.demoTrainingTradeSize,
           );
-          // Attribute the training trade to the latest consensus vote so its
-          // outcome still feeds the learning engine even though it bypasses the
-          // normal entry path.
-          if (!positionContributingStrategies.has(referenceSymbol)) {
-            const vote = lastVoteBySymbol.get(referenceSymbol);
-            if (vote?.auditRecord?.individualVotes?.length) {
-              positionContributingStrategies.set(
-                referenceSymbol,
-                vote.auditRecord.individualVotes
-                  .filter((v) => v.signal?.type === trainingSide)
-                  .map((v) => v.strategy),
-              );
+          if (result.success) {
+            const positions = await connector.fetchOpenPositions();
+            const pos = positions.find(
+              (p) => toCanonicalSymbol(p.symbol) === referenceSymbol,
+            );
+            if (pos) {
+              const tradeRecord: TradeRecord = {
+                symbol: referenceSymbol,
+                side: trainingSide,
+                entryPrice: pos.entryPrice,
+                positionSize: pos.size,
+                stopLoss: 0,
+                takeProfit: 0,
+                timestamp: Date.now(),
+              };
+              riskManager.openPosition(tradeRecord);
+              positionEntryTimes.set(referenceSymbol, Date.now());
+            }
+            // Attribute the training trade to the latest consensus vote so its
+            // outcome still feeds the learning engine even though it bypasses the
+            // normal entry path.
+            if (!positionContributingStrategies.has(referenceSymbol)) {
+              const vote = lastVoteBySymbol.get(referenceSymbol);
+              if (vote?.auditRecord?.individualVotes?.length) {
+                positionContributingStrategies.set(
+                  referenceSymbol,
+                  vote.auditRecord.individualVotes
+                    .filter((v) => v.signal?.type === trainingSide)
+                    .map((v) => v.strategy),
+                );
+              }
             }
           }
           lastTradeTimestamp = Date.now();
