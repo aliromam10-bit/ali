@@ -25,7 +25,11 @@ export async function fetchExchangeFlowMetrics(symbol: string): Promise<Exchange
     const response = await fetch(url);
 
     if (!response.ok) {
-      logger.warn('CoinGecko API error', { status: response.status, coinId });
+      if (response.status === 429) {
+        logger.debug('CoinGecko rate limited', { coinId });
+      } else {
+        logger.warn('CoinGecko API error', { status: response.status, coinId });
+      }
       return null;
     }
 

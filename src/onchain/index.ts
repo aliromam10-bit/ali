@@ -8,6 +8,10 @@ import { TtlCache } from './cache';
 const ONCHAIN_POLL_INTERVAL_MS = 60_000;
 const WHALE_LOOKBACK_HOURS = 24;
 
+function sleep(ms: number): Promise<void> {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
 export class OnChainScanner {
   private static instance: OnChainScanner;
 
@@ -97,6 +101,8 @@ export class OnChainScanner {
           error: (err as Error).message,
         });
       }
+
+      await sleep(500);
     }
   }
 
