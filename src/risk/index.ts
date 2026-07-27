@@ -1002,13 +1002,13 @@ export class RiskManager {
    * configured ceiling.
    */
   private resolveStopLoss(
-    side: 'BUY' | 'SELL' | string,
+    side: 'BUY' | 'SELL',
     entryPrice: number,
     ctx?: MarketContext,
   ): number {
-    const s: 'BUY' | 'SELL' = side === 'BUY' ? 'BUY' : 'SELL';
+    if (side !== 'BUY' && side !== 'SELL') throw new Error(`Invalid side: ${side}`);
     const common = {
-      side: s,
+      side,
       entryPrice,
       currentPrice: entryPrice,
       atrValue: ctx?.atrValue,
@@ -1107,6 +1107,10 @@ export class RiskManager {
    * notional, and quantity step/precision). Falls back gracefully when markets
    * are unavailable so position sizing never throws. Results are cached.
    */
+  private symbolFilterPromises = new Map<string, Promise<{
+    minQty: number; minNotional: number; qtyStep: number; qtyPrecision: number;
+  } | null>>();
+
   private async getSymbolFilters(symbol: string): Promise<{
     minQty: number;
     minNotional: number;
@@ -1115,6 +1119,21 @@ export class RiskManager {
   } | null> {
     const cached = this.symbolFilters.get(symbol);
     if (cached) return cached;
+    const pending = this.symbolFilterPromises.get(symbol);
+    if (pending) return pending;
+    const promise = this.fetchSymbolFilters(symbol);
+    this.symbolFilterPromises.set(symbol, promise);
+    try {
+      const result = await promise;
+      return result;
+    } finally {
+      this.symbolFilterPromises.delete(symbol);
+    }
+  }
+
+  private async fetchSymbolFilters(symbol: string): Promise<{
+    minQty: number; minNotional: number; qtyStep: number; qtyPrecision: number;
+  } | null> {
     try {
       const markets = (await this.connector.fetchMarkets()) as Record<string, any>;
       const market =
@@ -1152,6 +1171,10 @@ export class RiskManager {
 
       const filters = { minQty, minNotional, qtyStep: qtyStepRaw, qtyPrecision };
       this.symbolFilters.set(symbol, filters);
+      if (this.symbolFilters.size > 100) {
+        const keys = [...this.symbolFilters.keys()].slice(0, 50);
+        for (const k of keys) this.symbolFilters.delete(k);
+      }
       return filters;
     } catch (err) {
       logger.warn('Unable to fetch symbol filters, using raw sizing', {

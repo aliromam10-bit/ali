@@ -274,26 +274,6 @@ export class OrderExecutor {
     }
   }
 
-  async cancelAllOpenOrders(symbol?: string): Promise<void> {
-    try {
-      const openOrders = await this.connector.fetchOpenOrders(symbol);
-      if (openOrders.length === 0) {
-        logger.info('No open orders to cancel');
-        return;
-      }
-      await Promise.allSettled(
-        openOrders.map((o) => {
-          if (!o.id) return Promise.resolve();
-          const sym = o.symbol ?? symbol;
-          return this.connector.cancelOrder(o.id, sym);
-        }),
-      );
-      logger.info('All open orders cancelled', { count: openOrders.length });
-    } catch (err) {
-      logger.error('Failed to cancel all orders', { error: (err as Error).message });
-    }
-  }
-
   async execute(signal: ApprovedTradeSignal): Promise<FillReport> {
     const sym = signal.symbol;
     const signalId =
@@ -591,69 +571,7 @@ export class OrderExecutor {
    * Test helper: Validate that the splitOrder function correctly
    * handles small orders like CL/USDT 600.03 without discarding valid portions.
    */
-  public async testSmallOrderProcessing(): Promise<boolean> {
-    try {
-      const testOrder = `CL/${QUOTE}`;
-      const testSize = 600.03;
-      
-      // Test the updated splitOrder function
-      const chunks = this.splitOrder(testSize, testOrder);
-      
-      // Validate the fix
-      if (chunks.length === 0) {
-        logger.error('TEST FAILED: No chunks created for size 600.03', {
-          testSize,
-          expected: 'at least one chunk of ~100 units',
-        });
-        return false;
-      }
-      
-      // Verify that chunks don't fall below minimum size (10 units)
-      const invalidChunks = chunks.filter(chunk => chunk < 10);
-      if (invalidChunks.length > 0) {
-        logger.error('TEST FAILED: Invalid chunks below minimum size', {
-          testSize,
-          invalidChunks,
-        });
-        return false;
-      }
-      
-      // Verify that all chunks are reasonable sizes
-      const maxChunk = Math.max(...chunks);
-      if (maxChunk > 500) {
-        logger.error('TEST FAILED: Chunk size too large', {
-          testSize,
-          maxChunk,
-          expected: 'max 500 units per chunk',
-        });
-        return false;
-      }
-      
-      const totalProcessed = chunks.reduce((sum, chunk) => sum + chunk, 0);
-      if (Math.abs(totalProcessed - testSize) > 100) { // allow some rounding
-        logger.warn('TEST WARNING: Some rounding occurred', {
-          testSize,
-          totalProcessed,
-          difference: Math.abs(totalProcessed - testSize),
-        });
-      }
-      
-      logger.info('TEST PASSED: splitOrder correctly handles small orders', {
-        testSize,
-        chunks,
-        totalProcessed,
-      });
-      
-      return true;
-    } catch (error) {
-      logger.error('TEST ERROR: Unexpected exception', {
-        error: error instanceof Error ? error.message : 'Unknown',
-      });
-      return false;
-    }
-  }
-
-      private async submitMarketOrder(
+  private async submitMarketOrder(
     signal: ApprovedTradeSignal,
     sizes: number[],
     signalId: string,

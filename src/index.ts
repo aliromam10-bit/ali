@@ -421,6 +421,12 @@ async function main() {
         tradingConfig.manipulationEnabled,
       );
       symbolDataModules.set(symbol, dm);
+      if (symbolDataModules.size > 50) {
+        const symbolsToKeep = new Set(scanner.getTradableSymbols().map((m) => m.symbol));
+        for (const k of symbolDataModules.keys()) {
+          if (!symbolsToKeep.has(k)) symbolDataModules.delete(k);
+        }
+      }
     }
     return dm;
   }
@@ -466,11 +472,18 @@ async function main() {
   // the same fill (Bybit commonly emits both). Without this, one trade would
   // be recorded and learned from twice.
   const recentlyClosed = new Map<string, number>();
+  function pruneOldEntries(map: Map<string, unknown>, maxAge: number): void {
+    const cutoff = Date.now() - maxAge;
+    for (const [k, v] of map) {
+      if (typeof v === 'number' && v < cutoff) map.delete(k);
+    }
+  }
   function markClosed(symbol: string): boolean {
     const now = Date.now();
     const last = recentlyClosed.get(symbol) ?? 0;
     if (now - last < 10_000) return false;
     recentlyClosed.set(symbol, now);
+    if (recentlyClosed.size > 200) pruneOldEntries(recentlyClosed, 30_000);
     return true;
   }
 
@@ -1160,6 +1173,12 @@ async function main() {
         // dashboard's Strategy Votes panel, regardless of subsequent blocks.
         const voteResult = await engine.evaluate(symbol, sanitizedData);
         lastVoteBySymbol.set(symbol, voteResult);
+        if (lastVoteBySymbol.size > 100) {
+          const symbolsToKeep = scanner.getTradableSymbols().map((m) => m.symbol);
+          for (const k of lastVoteBySymbol.keys()) {
+            if (!symbolsToKeep.includes(k)) lastVoteBySymbol.delete(k);
+          }
+        }
         dashboard.pushAuditRecord(voteResult.auditRecord);
         dashboard.setStrategyPerformances(engine.getStrategyPerformances());
         dashboard.setTradeResults(engine.getTradeResults());

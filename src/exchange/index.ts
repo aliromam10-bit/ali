@@ -480,7 +480,8 @@ export class BybitConnector {
     // Fallback: call Bybit v5 position/trading-stop API directly
     try {
       // Use ccxt's market.id to get the exchange-specific symbol (e.g. SOLPERP for USDC)
-      const exchangeSymbol = this.exchange.market(symbol)?.id ?? this.toBybitSymbol(symbol);
+      let exchangeSymbol: string;
+      try { exchangeSymbol = this.exchange.market(symbol).id; } catch { exchangeSymbol = this.toBybitSymbol(symbol); }
       const body: Record<string, unknown> = {
         category: 'linear',
         symbol: exchangeSymbol,
