@@ -476,6 +476,7 @@ export class BybitConnector {
     side: 'BUY' | 'SELL',
   ): Promise<{ ok: boolean; message: string }> {
     // Try ccxt approach first (uses createOrder with trading-stop params)
+    const idx = side === 'BUY' ? 1 : 2;
     try {
       await withRetry(() =>
         this.exchange.createOrder(symbol, 'market', side.toLowerCase(), 0, undefined, {
@@ -484,7 +485,7 @@ export class BybitConnector {
           tpslMode: 'Full',
           tpOrderType: 'Market',
           slOrderType: 'Market',
-          positionIdx: 0,
+          positionIdx: idx,
         }),
       );
 
@@ -516,13 +517,13 @@ export class BybitConnector {
       const body: Record<string, unknown> = {
         category: 'linear',
         symbol: exchangeSymbol,
-        side: side.toLowerCase(),
+        side: side === 'BUY' ? 'Buy' : 'Sell',
         stopLoss: String(stopLossPrice),
         takeProfit: String(takeProfitPrice),
         tpslMode: 'Full',
         tpOrderType: 'Market',
         slOrderType: 'Market',
-        positionIdx: 0,
+        positionIdx: idx,
       };
 
       const json = await this.signedPost('/v5/position/trading-stop', body);

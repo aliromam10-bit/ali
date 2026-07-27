@@ -806,21 +806,8 @@ async function main() {
             dashboard.setDailyPnl(riskManager.getDailyPnl());
             for (const pos of riskManager.getOpenPositions()) {
               try {
-                const signal: ApprovedTradeSignal = {
-                  symbol: pos.symbol,
-                  type: pos.side,
-                  positionSize: pos.positionSize,
-                  stopLoss: pos.stopLoss,
-                  takeProfit: pos.takeProfit,
-                  riskAmount: 0,
-                  timestamp: Date.now(),
-                  strategy: 'risk_sync',
-                  confidence: 1,
-                  reason: 'placed during position sync',
-                  metadata: {},
-                };
-                const r = await executor.placeProtectiveOrders(signal, pos.positionSize);
-                if (r.slPlaced || r.tpPlaced) {
+                const r = await connector.setTradingStop(pos.symbol, pos.stopLoss, pos.takeProfit, pos.side);
+                if (r.ok) {
                   startupLog.push(`✓ SL/TP placed for ${pos.symbol}`);
                 }
               } catch (e) {
