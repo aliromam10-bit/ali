@@ -4,7 +4,7 @@ import { ReasoningFeed } from './reasoning/feed';
 import { loadConfig } from './config';
 import { loadSettings, saveSettings } from './config/settings';
 import { validateAndExitOnFailure } from './config/validator';
-import { defaultRiskConfig, type TradeRecord } from './risk/types';
+import { defaultRiskConfig, type TradeRecord, type ApprovedTradeSignal } from './risk/types';
 import { type TradeSignal } from './strategy/types';
 import { defaultTradingConfig, type TradingConfig } from './config/trading';
 import { BybitConnector } from './exchange';
@@ -804,6 +804,32 @@ async function main() {
             startupLog.push(`✓ Multi-symbol support: scanning all  perpetual futures`);
             dashboard.setOpenPositions(riskManager.getOpenPositions());
             dashboard.setDailyPnl(riskManager.getDailyPnl());
+            for (const pos of riskManager.getOpenPositions()) {
+              try {
+                const signal: ApprovedTradeSignal = {
+                  symbol: pos.symbol,
+                  type: pos.side,
+                  positionSize: pos.positionSize,
+                  stopLoss: pos.stopLoss,
+                  takeProfit: pos.takeProfit,
+                  riskAmount: 0,
+                  timestamp: Date.now(),
+                  strategy: 'risk_sync',
+                  confidence: 1,
+                  reason: 'placed during position sync',
+                  metadata: {},
+                };
+                const r = await executor.placeProtectiveOrders(signal, pos.positionSize);
+                if (r.slPlaced || r.tpPlaced) {
+                  startupLog.push(`✓ SL/TP placed for ${pos.symbol}`);
+                }
+              } catch (e) {
+                logger.warn('Failed to place SL/TP for synced position', {
+                  symbol: pos.symbol,
+                  error: (e as Error).message,
+                });
+              }
+            }
           }
         }
       } catch {}
@@ -930,6 +956,31 @@ async function main() {
                   .filter((v) => v.signal?.type === p.side)
                   .map((v) => v.strategy),
               );
+            }
+            try {
+              const pos = riskManager.getPosition(p.symbol);
+              if (pos && pos.stopLoss && pos.takeProfit) {
+                const signal: ApprovedTradeSignal = {
+                  symbol: pos.symbol,
+                  type: pos.side,
+                  positionSize: pos.positionSize,
+                  stopLoss: pos.stopLoss,
+                  takeProfit: pos.takeProfit,
+                  riskAmount: 0,
+                  timestamp: Date.now(),
+                  strategy: 'risk_sync',
+                  confidence: 1,
+                  reason: 'placed during periodic position sync',
+                  metadata: {},
+                };
+                await executor.placeProtectiveOrders(signal, pos.positionSize);
+                logger.info('SL/TP placed for synced position', { symbol: p.symbol });
+              }
+            } catch (e) {
+              logger.warn('Failed to place SL/TP for synced position', {
+                symbol: p.symbol,
+                error: (e as Error).message,
+              });
             }
           }
           dashboard.setOpenPositions(riskManager.getOpenPositions());
