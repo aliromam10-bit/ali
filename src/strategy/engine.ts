@@ -92,6 +92,8 @@ export class StrategyEngine {
   /** Adjust a strategy's consensus weight (used by the autonomous engine). */
   setWeight(name: string, weight: number): void {
     this.weightMap.set(name, +Math.max(0.1, Math.min(2, weight)).toFixed(2));
+    const perf = this.strategyPerformances.get(name);
+    if (perf) perf.weight = this.weightMap.get(name)!;
   }
 
   /** Returns the configured base weight for a strategy (the anchor AlphaPulse
@@ -389,9 +391,13 @@ export class StrategyEngine {
       const perf = this.strategyPerformances.get(s);
       if (!perf) continue;
 
-      perf.trades++;
-      if (isProfitable) perf.wins++;
-      else if (!isBreakeven) perf.losses++;
+      // Breakeven trades don't carry directional signal — skip them from
+      // performance stats so winRate stays meaningful.
+      if (!isBreakeven) {
+        perf.trades++;
+        if (isProfitable) perf.wins++;
+        else perf.losses++;
+      }
       perf.totalPnl += result.pnl;
       if (result.pnl > 0) perf.grossProfit += result.pnl;
       else if (result.pnl < 0) perf.grossLoss += Math.abs(result.pnl);

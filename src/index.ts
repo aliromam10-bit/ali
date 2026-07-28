@@ -332,7 +332,21 @@ async function main() {
   // Restore recent trade history
   {
     const history = loadTrades(200);
-    for (const t of history) engine.recordTradeResult(t);
+    for (const t of history) {
+      engine.recordTradeResult(t);
+      alphaPulse.recordLiveTrade(t);
+      const leadStrategy = t.contributingStrategies[0] || 'engine_vote';
+      learningEngine.recordTradeResult({
+        strategy: leadStrategy,
+        contributingStrategies: t.contributingStrategies,
+        pnl: t.pnl,
+        side: t.side,
+        exitReason: t.exitReason,
+        marketRegime: t.marketRegime,
+        confidence: t.confidence,
+      });
+      tradeJournal.recordTrade(t);
+    }
     if (history.length > 0) {
       logger.info('Restored trade history from disk', { count: history.length });
     }
@@ -914,7 +928,7 @@ async function main() {
               local.timestamp,
             );
 
-            riskManager.closePosition(local.symbol, 0, 'sync_cleanup');
+            riskManager.closePosition(local.symbol, pnl, 'sync_cleanup');
             tradeGuard.closePosition(local.symbol);
             positionMonitor.forget(local.symbol);
             positionContributingStrategies.delete(local.symbol);

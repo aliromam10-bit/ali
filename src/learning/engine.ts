@@ -124,7 +124,7 @@ export class LearningEngine {
       for (const perf of performances) {
         if (perf.trades < 5) continue;
 
-        const adjustment = this.db.shouldAdjustWeight(perf.strategy, perf.winRate, 10);
+        const adjustment = this.db.shouldAdjustWeight(perf.strategy, perf.winRate, 5);
         if (!adjustment.adjust) continue;
 
         const currentWeight = perf.weight;
