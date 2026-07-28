@@ -251,8 +251,8 @@ export class PositionMonitor {
 
     // Validate TP against current market price; recalculate if stale.
     let tp = pos.takeProfit;
-    if (!validateTakeProfit(side, tp, currentPrice)) {
-      tp = recalculateTakeProfit(side, currentPrice, pos.stopLoss!);
+    if (!validateTakeProfit(side, tp, currentPrice, pos.entryPrice)) {
+      tp = recalculateTakeProfit(side, currentPrice, pos.stopLoss!, pos.entryPrice);
       logger.info('PositionMonitor: recalculated stale TP', {
         symbol: pos.symbol,
         oldTp: pos.takeProfit,
@@ -263,8 +263,8 @@ export class PositionMonitor {
 
     // Validate SL against current market price; recalculate if invalid.
     let sl = newSl;
-    if (!validateStopLoss(side, sl, currentPrice)) {
-      sl = recalculateStopLoss(side, currentPrice);
+    if (!validateStopLoss(side, sl, currentPrice, pos.entryPrice)) {
+      sl = recalculateStopLoss(side, currentPrice, pos.entryPrice);
       logger.info('PositionMonitor: recalculated stale SL', {
         symbol: pos.symbol,
         oldSl: newSl,

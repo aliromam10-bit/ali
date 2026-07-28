@@ -32,39 +32,50 @@ export function validateTakeProfit(
   side: 'BUY' | 'SELL',
   takeProfit: number,
   currentPrice: number,
+  entryPrice?: number,
 ): boolean {
   if (!Number.isFinite(takeProfit) || takeProfit <= 0) return false;
   if (!Number.isFinite(currentPrice) || currentPrice <= 0) return false;
-  return side === 'BUY' ? takeProfit > currentPrice : takeProfit < currentPrice;
+  // Anchor validation to entry price to prevent TP from drifting away
+  // as price moves in favorable direction.
+  const refPrice = entryPrice ?? currentPrice;
+  return side === 'BUY' ? takeProfit > refPrice : takeProfit < refPrice;
 }
 
 export function validateStopLoss(
   side: 'BUY' | 'SELL',
   stopLoss: number,
   currentPrice: number,
+  entryPrice?: number,
 ): boolean {
   if (!Number.isFinite(stopLoss) || stopLoss <= 0) return false;
   if (!Number.isFinite(currentPrice) || currentPrice <= 0) return false;
-  return side === 'BUY' ? stopLoss < currentPrice : stopLoss > currentPrice;
+  const refPrice = entryPrice ?? currentPrice;
+  return side === 'BUY' ? stopLoss < refPrice : stopLoss > refPrice;
 }
 
 export function recalculateTakeProfit(
   side: 'BUY' | 'SELL',
   currentPrice: number,
   stopLoss: number,
+  entryPrice?: number,
 ): number {
-  const riskDist = Math.abs(currentPrice - stopLoss);
+  // Use entry price as anchor so TP doesn't drift further away when
+  // price moves in the favorable direction.
+  const ref = entryPrice ?? currentPrice;
+  const riskDist = Math.abs(ref - stopLoss);
   const tpDist = riskDist * 2;
-  const buffer = currentPrice * 0.001;
+  const buffer = ref * 0.001;
   if (side === 'BUY') {
-    return Math.max(currentPrice + buffer, currentPrice + tpDist);
+    return Math.max(ref + buffer, ref + tpDist);
   }
-  return Math.min(currentPrice - buffer, currentPrice - tpDist);
+  return Math.min(ref - buffer, ref - tpDist);
 }
 
-export function recalculateStopLoss(side: 'BUY' | 'SELL', currentPrice: number): number {
-  const buffer = currentPrice * 0.01;
-  return side === 'BUY' ? currentPrice - buffer : currentPrice + buffer;
+export function recalculateStopLoss(side: 'BUY' | 'SELL', currentPrice: number, entryPrice?: number): number {
+  const ref = entryPrice ?? currentPrice;
+  const buffer = ref * 0.01;
+  return side === 'BUY' ? ref - buffer : ref + buffer;
 }
 
 export interface RiskStatus {
