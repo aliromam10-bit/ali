@@ -333,19 +333,10 @@ async function main() {
   {
     const history = loadTrades(200);
     for (const t of history) {
+      // Seed in-memory strategy performance counters only. The learning DB,
+      // trade journal, and trades.log are already persisted on the volume and
+      // loaded by their constructors — replaying into them would duplicate.
       engine.recordTradeResult(t);
-      alphaPulse.recordLiveTrade(t);
-      const leadStrategy = t.contributingStrategies[0] || 'engine_vote';
-      learningEngine.recordTradeResult({
-        strategy: leadStrategy,
-        contributingStrategies: t.contributingStrategies,
-        pnl: t.pnl,
-        side: t.side,
-        exitReason: t.exitReason,
-        marketRegime: t.marketRegime,
-        confidence: t.confidence,
-      });
-      tradeJournal.recordTrade(t);
     }
     if (history.length > 0) {
       logger.info('Restored trade history from disk', { count: history.length });
