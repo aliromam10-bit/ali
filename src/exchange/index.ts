@@ -487,41 +487,44 @@ export class BybitConnector {
   ): Promise<{ ok: boolean; message: string }> {
     // Try ccxt approach first (uses createOrder with trading-stop params)
     const idx = side === 'BUY' ? 1 : 2;
-    try {
-      await withRetry(() =>
-        this.exchange.createOrder(symbol, 'market', side.toLowerCase(), 0, undefined, {
-          stopLossPrice,
-          takeProfitPrice,
-          tpslMode: 'Full',
-          tpOrderType: 'Market',
-          slOrderType: 'Market',
-          positionIdx: idx,
-        }),
-      );
+    const tryPositionIdx = async (positionIdx: number): Promise<{ ok: boolean; message: string }> => {
+      try {
+        await withRetry(() =>
+          this.exchange.createOrder(symbol, 'market', side.toLowerCase(), 0, undefined, {
+            stopLossPrice,
+            takeProfitPrice,
+            tpslMode: 'Full',
+            tpOrderType: 'Market',
+            slOrderType: 'Market',
+            positionIdx,
+          }),
+        );
 
-      logger.info('SL/TP set via trading-stop API', { symbol, stopLossPrice, takeProfitPrice });
-      return {
-        ok: true,
-        message: `SL ${stopLossPrice} / TP ${takeProfitPrice} set on ${symbol}`,
-      };
+        logger.info('SL/TP set via trading-stop API', { symbol, stopLossPrice, takeProfitPrice });
+        return { ok: true, message: `SL ${stopLossPrice} / TP ${takeProfitPrice} set on ${symbol}` };
+      } catch (err) {
+        throw err;
+      }
+    };
+
+    try {
+      return await tryPositionIdx(idx);
     } catch (err) {
       const msg = (err as Error)?.message ?? '';
-
-      // retCode 34040 = "not modified" — SL/TP already at those values, treat as success
       if (msg.includes('34040')) {
         logger.info('SL/TP already set (not modified)', { symbol, stopLossPrice, takeProfitPrice });
-        return {
-          ok: true,
-          message: `SL ${stopLossPrice} / TP ${takeProfitPrice} already set on ${symbol}`,
-        };
+        return { ok: true, message: `SL ${stopLossPrice} / TP ${takeProfitPrice} already set on ${symbol}` };
       }
-
+      // If hedge-mode positionIdx fails, retry with one-way mode (positionIdx: 0)
+      if (msg.includes('position idx') && msg.includes('not match position mode')) {
+        logger.warn('ccxt: one-way mode detected, retrying with positionIdx 0', { symbol, error: msg });
+        try { return await tryPositionIdx(0); } catch { /* fall through to direct API */ }
+      }
       logger.warn('ccxt setTradingStop failed, trying direct API', { error: msg });
     }
 
     // Fallback: call Bybit v5 position/trading-stop API directly
-    try {
-      // Use ccxt's market.id to get the exchange-specific symbol (e.g. SOLPERP for USDC)
+    const tryDirectApi = async (positionIdx: number): Promise<{ ok: boolean; message: string }> => {
       let exchangeSymbol = this.toBybitSymbol(symbol);
       try { exchangeSymbol = this.exchange.market(symbol).id ?? exchangeSymbol; } catch { /* use fallback */ }
       const body: Record<string, unknown> = {
@@ -533,37 +536,33 @@ export class BybitConnector {
         tpslMode: 'Full',
         tpOrderType: 'Market',
         slOrderType: 'Market',
-        positionIdx: idx,
+        positionIdx,
       };
 
       const json = await this.signedPost('/v5/position/trading-stop', body);
       if (json.retCode === 34040) {
-        logger.info('SL/TP already set via direct API (not modified)', {
-          symbol,
-          stopLossPrice,
-          takeProfitPrice,
-        });
-        return {
-          ok: true,
-          message: `SL ${stopLossPrice} / TP ${takeProfitPrice} already set on ${symbol}`,
-        };
+        logger.info('SL/TP already set via direct API (not modified)', { symbol, stopLossPrice, takeProfitPrice });
+        return { ok: true, message: `SL ${stopLossPrice} / TP ${takeProfitPrice} already set on ${symbol}` };
       }
-
       if (json.retCode !== 0) {
         throw new Error(`API error [${json.retCode}]: ${json.retMsg || JSON.stringify(json)}`);
       }
+      logger.info('SL/TP set via direct trading-stop API', { symbol, stopLossPrice, takeProfitPrice });
+      return { ok: true, message: `SL ${stopLossPrice} / TP ${takeProfitPrice} set on ${symbol}` };
+    };
 
-      logger.info('SL/TP set via direct trading-stop API', {
-        symbol,
-        stopLossPrice,
-        takeProfitPrice,
-      });
-      return {
-        ok: true,
-        message: `SL ${stopLossPrice} / TP ${takeProfitPrice} set on ${symbol}`,
-      };
+    try {
+      return await tryDirectApi(idx);
     } catch (err) {
       const msg = (err as Error).message;
+      if (msg.includes('position idx') && msg.includes('not match position mode')) {
+        logger.warn('direct API: one-way mode detected, retrying with positionIdx 0', { symbol, error: msg });
+        try { return await tryDirectApi(0); } catch (e2) {
+          const msg2 = (e2 as Error).message;
+          logger.error('setTradingStop failed (both methods, both positionIdx)', { error: msg2 });
+          return { ok: false, message: msg2 };
+        }
+      }
       logger.error('setTradingStop failed (both methods)', { error: msg });
       return { ok: false, message: msg };
     }
