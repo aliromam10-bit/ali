@@ -376,7 +376,13 @@ export class BybitConnector {
         const size = Math.abs(rawContracts);
         const sym = (p as any).symbol ?? (p as any).info?.symbol;
         if (!sym) continue;
-        const side = rawContracts < 0 ? 'SELL' : 'BUY';
+        const rawSide = (p as any).side ?? (p as any).info?.side;
+        let side: 'BUY' | 'SELL';
+        if (rawSide) {
+          side = (rawSide === 'long' || rawSide === 'Buy') ? 'BUY' : 'SELL';
+        } else {
+          side = rawContracts < 0 ? 'SELL' : 'BUY';
+        }
         result.push({
           symbol: sym,
           side,
@@ -401,7 +407,11 @@ export class BybitConnector {
             const size = Math.abs(rawContracts);
             const sym = p.symbol ?? p.info?.symbol;
             if (!sym) continue;
-            result.push({ symbol: sym, side: rawContracts < 0 ? 'SELL' : 'BUY', size, entryPrice: Number(p.entryPrice ?? p.info?.avgPrice ?? 0), leverage: Number(p.leverage ?? p.info?.leverage ?? 0), notional: Number(p.notional ?? p.info?.positionValue ?? 0) });
+            const rawSide = (p as any).side ?? (p as any).info?.side;
+            const side = rawSide
+              ? ((rawSide === 'long' || rawSide === 'Buy') ? 'BUY' as const : 'SELL' as const)
+              : (rawContracts < 0 ? 'SELL' as const : 'BUY' as const);
+            result.push({ symbol: sym, side, size, entryPrice: Number(p.entryPrice ?? p.info?.avgPrice ?? 0), leverage: Number(p.leverage ?? p.info?.leverage ?? 0), notional: Number(p.notional ?? p.info?.positionValue ?? 0) });
           }
           logger.info('fetchOpenPositions fallback result', { count: result.length, symbols: result.map(r => `${r.symbol}[${r.side}]${r.size}`) });
           return result;

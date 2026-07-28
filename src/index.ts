@@ -44,6 +44,7 @@ import { PositionMonitor } from './position/monitor';
 import { TradeGuard } from './trade/guard';
 import { AlphaPulse, type AlphaPulseConfig } from './alphapulse/engine';
 import { appendTrade, loadTrades } from './persistence/tradeHistory';
+import { computeStopLossPrice, computeTakeProfitPrice } from './risk/exit-strategies';
 import { StrategyRegistry } from './alphapulse/registry';
 import { VersionStore } from './alphapulse/version-store';
 import { libraryStrategies, libraryCategories } from './strategy/library';
@@ -1598,17 +1599,39 @@ async function main() {
               (p) => toCanonicalSymbol(p.symbol) === referenceSymbol,
             );
             if (pos) {
+              const config = riskManager.getConfig();
+              const sl = computeStopLossPrice(trainingSide, pos.entryPrice, config.defaultStopLossPercent);
+              const tp = computeTakeProfitPrice(trainingSide, pos.entryPrice, sl);
               const tradeRecord: TradeRecord = {
                 symbol: referenceSymbol,
                 side: trainingSide,
                 entryPrice: pos.entryPrice,
                 positionSize: pos.size,
-                stopLoss: 0,
-                takeProfit: 0,
+                stopLoss: sl,
+                takeProfit: tp,
                 timestamp: Date.now(),
               };
               riskManager.openPosition(tradeRecord);
               positionEntryTimes.set(referenceSymbol, Date.now());
+
+              executor.placeProtectiveOrders(
+                {
+                  symbol: referenceSymbol,
+                  type: trainingSide,
+                  positionSize: pos.size,
+                  stopLoss: sl,
+                  takeProfit: tp,
+                  riskAmount: 0,
+                  confidence: 0,
+                  strategy: 'demo_training',
+                  reason: 'demo training trade',
+                  timestamp: Date.now(),
+                  metadata: {},
+                },
+                pos.size,
+              ).catch((e) =>
+                logger.warn('Demo training SL/TP placement failed', { error: (e as Error).message }),
+              );
             }
             // Attribute the training trade to the latest consensus vote so its
             // outcome still feeds the learning engine even though it bypasses the

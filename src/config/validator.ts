@@ -43,9 +43,9 @@ export function validateConfig(config: AppConfig, riskConfig: RiskConfig): Valid
       );
     }
 
-    if (riskConfig.maxOpenPositions < 1 || riskConfig.maxOpenPositions > 3) {
+    if (riskConfig.maxOpenPositions < 1 || riskConfig.maxOpenPositions > 4) {
       errors.push(
-        `LIVE MODE: maxOpenPositions must be between 1 and 3 (got ${riskConfig.maxOpenPositions})`,
+        `LIVE MODE: maxOpenPositions must be between 1 and 4 (got ${riskConfig.maxOpenPositions})`,
       );
     }
 

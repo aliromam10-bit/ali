@@ -80,7 +80,7 @@ export interface RiskConfig {
 export const defaultRiskConfig: RiskConfig = {
   maxRiskPerTrade: 0.01,
   maxDailyLoss: 0.20,
-  maxOpenPositions: 3,
+  maxOpenPositions: 4,
   defaultStopLossPercent: 0.02,
   minConfidence: 0.85,
   minPositionSizeUsd: 0.5,
