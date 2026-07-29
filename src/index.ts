@@ -1229,11 +1229,7 @@ async function main() {
         const sanitizedData = entry.data;
         const symbol = entry.symbol;
 
-        if (riskManager.getOpenPositions().length >= riskManager.getConfig().maxOpenPositions)
-          break;
-
-        // Evaluate strategies first — always produce audit records for the
-        // dashboard's Strategy Votes panel, regardless of subsequent blocks.
+        // Always evaluate strategies for dashboard/monitoring regardless of position limit
         const voteResult = await engine.evaluate(symbol, sanitizedData);
         lastVoteBySymbol.set(symbol, voteResult);
         if (lastVoteBySymbol.size > 100) {
@@ -1248,6 +1244,26 @@ async function main() {
 
         if (sanitizedData.manipulationReport) {
           dashboard.pushManipulationReport(sanitizedData.manipulationReport);
+        }
+
+        if (voteResult.signal) {
+          logger.info('>>> LIVE TRACE: SIGNAL GENERATED', {
+            symbol,
+            type: voteResult.signal.type,
+            confidence: voteResult.signal.confidence,
+            consensus: voteResult.consensus,
+          });
+        }
+
+        if (riskManager.getOpenPositions().length >= riskManager.getConfig().maxOpenPositions) {
+          logger.info('Max positions reached — skipping trade execution', {
+            symbol,
+            open: riskManager.getOpenPositions().length,
+            max: riskManager.getConfig().maxOpenPositions,
+            signalType: voteResult.signal?.type ?? 'none',
+            signalConfidence: voteResult.signal?.confidence ?? 0,
+          });
+          continue;
         }
 
         if (process.env.ALPHA_VALIDATION !== '1' && !tradingConfig.demo) {
