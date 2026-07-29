@@ -979,6 +979,7 @@ export class DashboardServer {
             return d.openInterest[`BTC${QUOTE}`] ? Math.round(d.openInterest[`BTC${QUOTE}`] * 0.001) : 0;
           })(),
           recentTrades: this.recentTrades.slice(0, 20),
+          volume24h: tk?.volume24h || 0,
           high24h: tk?.high24h || 0,
           low24h: tk?.low24h || 0,
           change24h: tk?.change24h || 0,
