@@ -118,6 +118,21 @@ export class StrategyEngine {
         confidence: 1,
       });
     }
+    if (!this.strategyPerformances.has('engine_vote')) {
+      this.strategyPerformances.set('engine_vote', {
+        strategy: 'engine_vote',
+        trades: 0,
+        wins: 0,
+        losses: 0,
+        totalPnl: 0,
+        grossProfit: 0,
+        grossLoss: 0,
+        winRate: 0,
+        avgPnl: 0,
+        weight: 1,
+        confidence: 1,
+      });
+    }
   }
 
   /**

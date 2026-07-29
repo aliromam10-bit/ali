@@ -19,7 +19,7 @@ export class LearningEngine {
   private evalIntervalMs: number;
   private totalTradesTracked = 0;
 
-  constructor(engine: StrategyEngine, evalIntervalMs = 30 * 60 * 1000) {
+  constructor(engine: StrategyEngine, evalIntervalMs = 15 * 60 * 1000) {
     this.db = new PerformanceDatabase();
     this.engine = engine;
     this.feed = ReasoningFeed.getInstance();
@@ -55,11 +55,9 @@ export class LearningEngine {
     if (strategies.size === 0) strategies.add('engine_vote');
 
     for (const strategy of strategies) {
-      let perf = this.engine.getStrategyPerformances().find((p) => p.strategy === strategy);
-      if (!perf) {
-        perf = this.engine.getStrategyPerformances().find((p) => p.strategy === 'engine_vote');
-        if (!perf) continue;
-      }
+      if (strategy === 'unknown' || strategy === 'validation') continue;
+      const perf = this.engine.getStrategyPerformances().find((p) => p.strategy === strategy);
+      if (!perf) continue;
 
       const record: PerformanceRecord = {
         timestamp: Date.now(),
@@ -122,18 +120,18 @@ export class LearningEngine {
       const performances = this.engine.getStrategyPerformances();
 
       for (const perf of performances) {
-        if (perf.trades < 5) continue;
+        if (perf.trades < 3) continue;
 
-        const adjustment = this.db.shouldAdjustWeight(perf.strategy, perf.winRate, 5);
+        const adjustment = this.db.shouldAdjustWeight(perf.strategy, perf.winRate, 3);
         if (!adjustment.adjust) continue;
 
         const currentWeight = perf.weight;
         let newWeight = currentWeight;
 
         if (adjustment.direction === 'up') {
-          newWeight = Math.min(2.0, currentWeight + 0.15);
+          newWeight = Math.min(2.0, currentWeight + 0.25);
         } else if (adjustment.direction === 'down') {
-          newWeight = Math.max(0.1, currentWeight - 0.15);
+          newWeight = Math.max(0.1, currentWeight - 0.25);
         }
 
         if (Math.abs(newWeight - currentWeight) > 0.01) {

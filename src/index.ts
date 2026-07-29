@@ -1258,12 +1258,14 @@ async function main() {
           dashboard.pushManipulationReport(sanitizedData.manipulationReport);
         }
 
-        if (!sanitizedData.manipulationReport?.pass && process.env.ALPHA_VALIDATION !== '1') {
-          logger.debug('Manipulation risk too high, skipping', {
-            symbol,
-            riskScore: sanitizedData.manipulationReport?.combinedRiskScore,
-          });
-          continue;
+        if (process.env.ALPHA_VALIDATION !== '1' && !tradingConfig.demo) {
+          if (!sanitizedData.manipulationReport?.pass) {
+            logger.debug('Manipulation risk too high, skipping', {
+              symbol,
+              riskScore: sanitizedData.manipulationReport?.combinedRiskScore,
+            });
+            continue;
+          }
         }
 
         const onChain = OnChainScanner.getInstance().getAssessment(symbol);
@@ -1291,23 +1293,25 @@ async function main() {
           continue;
         }
 
-        const confVote = voteResult.auditRecord.individualVotes.find(
-          (v) => v.strategy === 'confirmation_engine',
-        );
-        if (
-          process.env.ALPHA_VALIDATION !== '1' &&
-          (!confVote?.signal || confVote.signal.type !== voteResult.signal.type)
-        ) {
-          logger.info('Trade blocked by confirmation engine gate', {
-            symbol,
-            signal: voteResult.signal.type,
-            confirmation: confVote?.signal?.type ?? 'none',
-          });
-          dashboard.pushSignal(voteResult.signal);
-          telegram.signalBlocked(
-            `Confirmation engine gate: consensus ${voteResult.signal.type} but 13-confirmation engine had ${confVote?.signal?.type ?? 'no signal'} on ${symbol}`,
+        if (!tradingConfig.demo) {
+          const confVote = voteResult.auditRecord.individualVotes.find(
+            (v) => v.strategy === 'confirmation_engine',
           );
-          continue;
+          if (
+            process.env.ALPHA_VALIDATION !== '1' &&
+            (!confVote?.signal || confVote.signal.type !== voteResult.signal.type)
+          ) {
+            logger.info('Trade blocked by confirmation engine gate', {
+              symbol,
+              signal: voteResult.signal.type,
+              confirmation: confVote?.signal?.type ?? 'none',
+            });
+            dashboard.pushSignal(voteResult.signal);
+            telegram.signalBlocked(
+              `Confirmation engine gate: consensus ${voteResult.signal.type} but 13-confirmation engine had ${confVote?.signal?.type ?? 'no signal'} on ${symbol}`,
+            );
+            continue;
+          }
         }
 
         // Liquidity / stop-hunt guard. A recent *bullish* liquidity sweep

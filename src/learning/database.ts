@@ -126,7 +126,7 @@ export class PerformanceDatabase {
     const se = Math.sqrt((expectedWinRate * (1 - expectedWinRate)) / totalTrades);
     const statisticalConfidence = Math.min(1, Math.abs(deviation / (se || 1)) / 3);
 
-    if (statisticalConfidence < 0.5) {
+    if (statisticalConfidence < 0.35) {
       return { adjust: false, direction: 'none', confidence: statisticalConfidence };
     }
 

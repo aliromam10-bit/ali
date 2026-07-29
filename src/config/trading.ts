@@ -86,7 +86,7 @@ export const defaultTradingConfig: TradingConfig = {
     { name: 'volatility_expansion', weight: 0.8 },
     { name: 'ai_experimental', weight: 0.7 },
   ],
-  consensusThreshold: 0.6,
+  consensusThreshold: 0.35,
   manipulationSafetyThreshold: 250,
   demo: true,
   demoTrainingTradeTimeoutMs: 1_800_000,
