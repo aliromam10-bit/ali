@@ -1251,7 +1251,7 @@ async function main() {
             symbol,
             type: voteResult.signal.type,
             confidence: voteResult.signal.confidence,
-            consensus: voteResult.consensus,
+            votes: voteResult.votes,
           });
         }
 
