@@ -233,18 +233,25 @@ export class StrategyEngine {
       const map: Record<string, string> = {
         ema_crossover: 'EMA Cross',
         macd_crossover: 'MACD Cross',
-        adx_trend: 'ADX Trend',
         rsi_mean_reversion: 'RSI Mom',
         stochastic_momentum: 'Stochastic',
         roc_momentum: 'ROC',
         bollinger_reversion: 'Bollinger Rev',
         vwap_reversion: 'VWAP Rev',
         atr_breakout: 'ATR Breakout',
-        volatility_contraction: 'Vol Contract',
-        obv_confirmation: 'OBV Confirm',
         volume_breakout: 'Vol Breakout',
         multi_timeframe: 'Multi-TF',
         confirmation_engine: '13-Conf',
+        supertrend: 'SuperTrend',
+        hma_crossover: 'HMA Cross',
+        keltner_breakout: 'Keltner',
+        donchian_breakout: 'Donchian',
+        triple_confirmation: 'Triple-Conf',
+        pivot_reversal: 'Pivot Rev',
+        volume_momentum: 'Vol Mom',
+        adaptive_volatility: 'Adapt Vol',
+        rsi_divergence: 'RSI Div',
+        ema_confluence: 'EMA Conf',
       };
       return map[s] || s;
     };

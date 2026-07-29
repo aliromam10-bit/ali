@@ -21,18 +21,14 @@ import {
 } from './strategy/indicators';
 import { EmaCrossoverStrategy } from './strategy/ema-crossover';
 import { MacdCrossoverStrategy } from './strategy/macd-crossover';
-import { AdxTrendStrategy } from './strategy/adx-trend';
 import { RsiMeanReversionStrategy } from './strategy/rsi-mean-reversion';
 import { StochasticMomentumStrategy } from './strategy/stochastic-momentum';
 import { RocMomentumStrategy } from './strategy/roc-momentum';
 import { BollingerReversionStrategy } from './strategy/bollinger-reversion';
 import { VwapReversionStrategy } from './strategy/vwap-reversion';
 import { AtrBreakoutStrategy } from './strategy/atr-breakout';
-import { VolatilityContractionStrategy } from './strategy/volatility-contraction';
-import { ObvConfirmationStrategy } from './strategy/obv-confirmation';
 import { VolumeBreakoutStrategy } from './strategy/volume-breakout';
 import { MultiTimeframeConfirmationStrategy } from './strategy/multi-timeframe';
-import { MultiTimeframeV2Strategy } from './strategy/multi-timeframe-v2';
 import { ConfirmationStrategy } from './strategy/confirmations';
 import { CandlePatternStrategy } from './strategy/candle-patterns-strategy';
 import { ChartPatternStrategy } from './strategy/chart-patterns-strategy';
@@ -230,18 +226,14 @@ async function main() {
   const strategies = [
     new EmaCrossoverStrategy(),
     new MacdCrossoverStrategy(),
-    new AdxTrendStrategy(),
     new RsiMeanReversionStrategy(),
     new StochasticMomentumStrategy(),
     new RocMomentumStrategy(),
     new BollingerReversionStrategy(),
     new VwapReversionStrategy(),
     new AtrBreakoutStrategy(),
-    new VolatilityContractionStrategy(),
-    new ObvConfirmationStrategy(),
     new VolumeBreakoutStrategy(),
     new MultiTimeframeConfirmationStrategy(connector, tradingConfig),
-    new MultiTimeframeV2Strategy(connector, tradingConfig),
     new ConfirmationStrategy(),
     new CandlePatternStrategy(),
     new ChartPatternStrategy(),
