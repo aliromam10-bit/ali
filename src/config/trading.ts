@@ -71,7 +71,7 @@ export const defaultTradingConfig: TradingConfig = {
     { name: 'volume_breakout', weight: 0.8 },
     { name: 'multi_timeframe', weight: 1.3 },
     { name: 'multi_timeframe_v2', weight: 1.4 },
-    { name: 'confirmation_engine', weight: 3.0 },
+    { name: 'confirmation_engine', weight: 1.0 },
     { name: 'candle_pattern', weight: 1.0 },
     { name: 'chart_pattern', weight: 1.0 },
     { name: 'scalping', weight: 0.8 },

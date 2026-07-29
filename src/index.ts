@@ -872,6 +872,7 @@ async function main() {
   }
 
   // --- Periodic position reconciliation (sync with Bybit every 5 min) --------
+  const MAX_POSITION_AGE_MS = 2 * 60 * 60 * 1000; // 2 hours — force close older positions
   const syncInterval = setInterval(
     async () => {
       if (stopped) return;
@@ -879,6 +880,36 @@ async function main() {
         const exchangePositions = await connector.fetchOpenPositions();
         const localPositions = riskManager.getOpenPositions();
         const exchangeSymbols = new Set(exchangePositions.map((p) => p.symbol));
+        const now = Date.now();
+
+        // Force-close positions that have been open too long (stale positions)
+        for (const local of localPositions) {
+          const age = now - (local.timestamp ?? now);
+          if (age > MAX_POSITION_AGE_MS) {
+            logger.warn('Position sync: position stale, force closing', {
+              symbol: local.symbol,
+              ageHours: (age / 3_600_000).toFixed(1),
+              side: local.side,
+              size: local.positionSize,
+            });
+            await executor.closePosition(local.symbol, local.side, local.positionSize);
+            const ticker = await connector.fetchTicker(local.symbol).catch(() => null);
+            const exitPrice = ticker ? Number((ticker as any).last ?? (ticker as any).lastPrice ?? local.entryPrice) : local.entryPrice;
+            const pnl =
+              local.side === 'BUY'
+                ? (exitPrice - local.entryPrice) * local.positionSize
+                : (local.entryPrice - exitPrice) * local.positionSize;
+            recordClosedTrade(local.symbol, local.side, local.entryPrice, local.positionSize, exitPrice, pnl, 'stale_close', local.timestamp);
+            riskManager.closePosition(local.symbol, pnl, 'stale_close');
+            tradeGuard.closePosition(local.symbol);
+            positionMonitor.forget(local.symbol);
+            positionContributingStrategies.delete(local.symbol);
+            dashboard.setOpenPositions(riskManager.getOpenPositions());
+            dashboard.setDailyPnl(riskManager.getDailyPnl());
+            ReasoningFeed.getInstance().push('SYSTEM', `⏰ Stale position closed: ${local.symbol} (age ${(age / 3_600_000).toFixed(1)}h)`, local.symbol);
+            continue;
+          }
+        }
 
         for (const local of localPositions) {
           if (!exchangeSymbols.has(local.symbol)) {
@@ -1592,6 +1623,22 @@ async function main() {
         Date.now() - lastTradeTimestamp > tradingConfig.demoTrainingTradeTimeoutMs
       ) {
         const trainingSide = (Date.now() % 2 === 0) ? 'BUY' : 'SELL';
+        // Close any existing training position on the reference symbol first
+        const existingTrainingPos = riskManager.getPosition(referenceSymbol);
+        if (existingTrainingPos) {
+          logger.info('Demo training: closing existing position before opening new', { symbol: referenceSymbol, side: existingTrainingPos.side });
+          await executor.closePosition(referenceSymbol, existingTrainingPos.side, existingTrainingPos.positionSize);
+          const exitTicker = await connector.fetchTicker(referenceSymbol).catch(() => null);
+          const exitPrice = exitTicker ? Number((exitTicker as any).last ?? (exitTicker as any).lastPrice ?? existingTrainingPos.entryPrice) : existingTrainingPos.entryPrice;
+          const exitPnl = computePnl(existingTrainingPos.side, existingTrainingPos.entryPrice, exitPrice, existingTrainingPos.positionSize);
+          recordClosedTrade(referenceSymbol, existingTrainingPos.side, existingTrainingPos.entryPrice, existingTrainingPos.positionSize, exitPrice, exitPnl, 'demo_training_close');
+          riskManager.closePosition(referenceSymbol, exitPnl, 'demo_training_close');
+          tradeGuard.closePosition(referenceSymbol);
+          positionMonitor.forget(referenceSymbol);
+          positionContributingStrategies.delete(referenceSymbol);
+          dashboard.setOpenPositions(riskManager.getOpenPositions());
+          logger.info('Demo training: previous position closed', { symbol: referenceSymbol, pnl: exitPnl });
+        }
         try {
           const result = await executor.manualMarketOrder(
             referenceSymbol,
