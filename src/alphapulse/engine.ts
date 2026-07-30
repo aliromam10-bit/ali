@@ -335,9 +335,8 @@ export class AlphaPulse {
             : (score - floor) / (1 - floor)
           : 1;
       const multiplier = clamp(score < floor ? 0.5 + 0.5 * ratio : 1.0 + 0.5 * ratio, 0.5, 1.5);
-      const baseWeight = this.engine.getBaseWeight(m.name);
-      if (baseWeight == null) continue;
-      const newWeight = +(baseWeight * multiplier).toFixed(2);
+      const currentWeight = this.engine.getWeight(m.name);
+      const newWeight = +(currentWeight * multiplier).toFixed(2);
       this.engine.setWeight(m.name, newWeight);
     }
   }

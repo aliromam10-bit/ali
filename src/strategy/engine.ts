@@ -96,6 +96,11 @@ export class StrategyEngine {
     if (perf) perf.weight = this.weightMap.get(name)!;
   }
 
+  /** Returns the current live weight (adjusted by learning). */
+  getWeight(name: string): number {
+    return this.weightMap.get(name) ?? this.baseWeightMap.get(name) ?? 1;
+  }
+
   /** Returns the configured base weight for a strategy (the anchor AlphaPulse
    *  multiplies by its performance score). Falls back to the current weight. */
   getBaseWeight(name: string): number {
