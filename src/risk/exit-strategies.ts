@@ -7,7 +7,7 @@ export function computeStopLossPrice(side: string, entryPrice: number, slPercent
 
 export function computeTakeProfitPrice(side: string, entryPrice: number, stopLoss: number): number {
   const riskDistance = Math.abs(entryPrice - stopLoss) / entryPrice;
-  const tpDistance = riskDistance * 2;
+  const tpDistance = riskDistance * 1.5;
   return side === 'BUY' ? entryPrice * (1 + tpDistance) : entryPrice * (1 - tpDistance);
 }
 
@@ -126,7 +126,7 @@ export function computeDynamicTakeProfit(input: DynamicTpInput): number {
     side,
     entryPrice,
     stopLoss,
-    minRewardRisk = 2,
+    minRewardRisk = 1.2,
     atrMultiplier,
     atrValue,
     maxTpPercent = 0.25,
@@ -159,7 +159,7 @@ export function computeTrailingStop(
   currentPrice: number,
   baseRisk: number,
   currentStop: number,
-  trailingMultiple = 1.5,
+  trailingMultiple = 1.2,
 ): { stop: number; improved: boolean } {
   if (baseRisk <= 0 || !(currentPrice > 0)) return { stop: currentStop, improved: false };
   const trailDist = baseRisk * trailingMultiple;
@@ -181,9 +181,9 @@ export interface PartialTpLevel {
  */
 export function defaultPartialTpLadder(): PartialTpLevel[] {
   return [
-    { fraction: 0.4, rMultiple: 1 },
-    { fraction: 0.35, rMultiple: 2 },
-    { fraction: 0.25, rMultiple: 3 },
+    { fraction: 0.4, rMultiple: 0.6 },
+    { fraction: 0.35, rMultiple: 1.2 },
+    { fraction: 0.25, rMultiple: 2 },
   ];
 }
 

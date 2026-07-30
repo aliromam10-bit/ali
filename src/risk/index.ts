@@ -1035,7 +1035,7 @@ export class RiskManager {
       low: ctx?.low,
       close: ctx?.close,
       atrMultiplier: this.config.atrStopMultiplier,
-      maxStopPercent: this.config.defaultStopLossPercent * 2.5,
+      maxStopPercent: this.config.defaultStopLossPercent * 2,
       minStopPercent: this.config.minStopPercent,
     };
     if (this.config.dynamicStopLoss === 'atr') {
@@ -1067,7 +1067,7 @@ export class RiskManager {
         minRewardRisk: this.config.minRewardRiskRatio,
         atrMultiplier: this.config.atrTakeProfitMultiplier,
         atrValue: ctx?.atrValue,
-        maxTpPercent: this.config.defaultStopLossPercent * 6,
+        maxTpPercent: this.config.defaultStopLossPercent * 3,
       });
     }
     return computeTakeProfitPrice(s, entryPrice, stopLoss);

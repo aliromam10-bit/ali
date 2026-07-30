@@ -30,7 +30,7 @@ export interface MonitorConfig {
 
 export const defaultMonitorConfig: MonitorConfig = {
   pollIntervalMs: 15_000,
-  trailingMultiple: 1.5,
+  trailingMultiple: 1.2,
   beBufferPercent: 0.001,
   staleOrderTtlMs: 10 * 60_000,
   partialTakeProfitEnabled: true,

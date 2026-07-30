@@ -23,16 +23,16 @@ describe('computeStopLossPrice', () => {
 });
 
 describe('computeTakeProfitPrice', () => {
-  it('should compute BUY take profit above entry (2:1 risk/reward)', () => {
+  it('should compute BUY take profit above entry (1.5:1 risk/reward)', () => {
     const sl = computeStopLossPrice('BUY', 100, 0.02);
     const tp = computeTakeProfitPrice('BUY', 100, sl);
-    expect(tp).toBe(104);
+    expect(tp).toBe(103);
   });
 
-  it('should compute SELL take profit below entry (2:1 risk/reward)', () => {
+  it('should compute SELL take profit below entry (1.5:1 risk/reward)', () => {
     const sl = computeStopLossPrice('SELL', 100, 0.02);
     const tp = computeTakeProfitPrice('SELL', 100, sl);
-    expect(tp).toBe(96);
+    expect(tp).toBe(97);
   });
 
   it('should return entry price when stop equals entry', () => {

@@ -61,9 +61,9 @@ describe('exit-strategies', () => {
     expect(ladder.reduce((s, l) => s + l.fraction, 0)).toBeCloseTo(1, 6);
     const levels = computePartialTpLevels('BUY', 100, 2, ladder);
     expect(levels).toHaveLength(3);
-    expect(levels[0].price).toBe(102);
-    expect(levels[1].price).toBe(104);
-    expect(levels[2].price).toBe(106);
+    expect(levels[0].price).toBe(101.2);
+    expect(levels[1].price).toBe(102.4);
+    expect(levels[2].price).toBe(104);
   });
 });
 

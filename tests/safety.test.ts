@@ -222,10 +222,10 @@ describe('AI decision engine learning', () => {
 });
 
 describe('SL/TP helpers', () => {
-  it('2:1 reward:risk from compute helpers', () => {
+  it('1.5:1 reward:risk from compute helpers', () => {
     const sl = computeStopLossPrice('BUY', 100, 0.02);
     const tp = computeTakeProfitPrice('BUY', 100, sl);
-    expect((tp - 100) / (100 - sl)).toBeCloseTo(2, 5);
+    expect((tp - 100) / (100 - sl)).toBeCloseTo(1.5, 5);
   });
 });
 

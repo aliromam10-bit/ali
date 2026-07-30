@@ -81,12 +81,12 @@ export const defaultRiskConfig: RiskConfig = {
   maxRiskPerTrade: 0.01,
   maxDailyLoss: 0.20,
   maxOpenPositions: 4,
-  defaultStopLossPercent: 0.015,
+  defaultStopLossPercent: 0.01,
   minConfidence: 0.85,
   minPositionSizeUsd: 0.5,
   maxPositionValueUsd: 500,
   leverage: 5,
-  minRewardRiskRatio: 1.5,
+  minRewardRiskRatio: 1.2,
   maxSpreadPercent: 0.1,
   capitalAllocationPercent: 100,
   haltAfterConsecutiveLosses: 5,
@@ -94,7 +94,7 @@ export const defaultRiskConfig: RiskConfig = {
   dynamicStopLoss: 'fixed',
   atrStopMultiplier: 1.5,
   dynamicTakeProfit: 'fixed',
-  atrTakeProfitMultiplier: 2,
+  atrTakeProfitMultiplier: 1.5,
   partialTakeProfitEnabled: true,
   maxDrawdownPercent: 0.15,
   autoPauseEnabled: true,
@@ -103,7 +103,7 @@ export const defaultRiskConfig: RiskConfig = {
   maxLosingTradesPerDay: 0,
   demo: true,
   minConfidenceDemo: 0.3,
-  minStopPercent: 0.005,
+  minStopPercent: 0.003,
 };
 
 export interface RiskEvaluation {
