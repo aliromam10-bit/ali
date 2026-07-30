@@ -96,7 +96,7 @@ export const defaultTradingConfig: TradingConfig = {
     { name: 'rsi_divergence', weight: 1.0 },
     { name: 'ema_confluence', weight: 1.2 },
   ],
-  consensusThreshold: 0.35,
+  consensusThreshold: 0.55,
   manipulationSafetyThreshold: 250,
   demo: true,
   demoTrainingTradeTimeoutMs: 1_800_000,

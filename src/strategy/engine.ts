@@ -152,7 +152,7 @@ export class StrategyEngine {
         const perf = this.strategyPerformances.get(name);
         if (!perf) continue;
         if (typeof state.confidence === 'number') {
-          perf.confidence = +Math.min(1.5, Math.max(0.3, state.confidence)).toFixed(3);
+          perf.confidence = +Math.min(1.5, Math.max(0.05, state.confidence)).toFixed(3);
         }
         if (typeof state.weight === 'number') {
           perf.weight = +Math.min(2, Math.max(0.1, state.weight)).toFixed(2);
@@ -207,7 +207,7 @@ export class StrategyEngine {
 
     const settled = await Promise.allSettled(
       this.strategies
-        .filter((s) => this.enabled.has(s.name))
+        .filter((s) => this.enabled.has(s.name) && (this.weightMap.get(s.name) ?? 1) >= 0.15)
         .map((s) =>
           Promise.resolve(s.evaluate(symbol, data)).then((signal) => ({
             strategy: s.name,
@@ -437,7 +437,7 @@ export class StrategyEngine {
           ).toFixed(3);
         } else if (!isBreakeven) {
           // Reduce confidence for losing patterns (false signals).
-          perf.confidence = +Math.max(0.3, perf.confidence - 0.1).toFixed(3);
+          perf.confidence = +Math.max(0.05, perf.confidence - 0.2).toFixed(3);
         }
         perf.weight = +Math.min(2.0, Math.max(0.1, perf.confidence)).toFixed(2);
         this.weightMap.set(s, perf.weight);
