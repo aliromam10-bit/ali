@@ -298,23 +298,23 @@ export class StrategyEngine {
     }
 
     const threshold = process.env.ALPHA_VALIDATION === '1' ? 0.05 : this.config.consensusThreshold;
-    // Directional share: BUY (or SELL) weight as a fraction of the *directional*
-    // total, not of all voting weight. Using totalWeight would double-count the
-    // opposing side and suppress legitimate majority signals.
-    const directionalWeight = buyScore + sellScore;
-    const normalizedBuy = directionalWeight > 0 ? buyScore / directionalWeight : 0;
-    const normalizedSell = directionalWeight > 0 ? sellScore / directionalWeight : 0;
+    // Committee share: BUY (or SELL) weight as a fraction of *all* voting weight,
+    // including HOLD votes. HOLDs dilute confidence so a lone directional vote
+    // among many holds can never produce a high-confidence signal. The dominant
+    // direction must clear the threshold AND outvote the opposing side.
+    const normalizedBuy = totalWeight > 0 ? buyScore / totalWeight : 0;
+    const normalizedSell = totalWeight > 0 ? sellScore / totalWeight : 0;
 
     let finalSignal: TradeSignal | null = null;
 
-    if (normalizedBuy >= threshold) {
+    if (normalizedBuy >= threshold && normalizedBuy > normalizedSell) {
       finalSignal = this.buildSignal(symbol, 'BUY', normalizedBuy, votes);
       feed.push(
         'STRATEGY',
         `🎯 Consensus: BUY ${(normalizedBuy * 100).toFixed(0)}% (threshold ${(threshold * 100).toFixed(0)}%) — signal passed to risk manager`,
         symbol,
       );
-    } else if (normalizedSell >= threshold) {
+    } else if (normalizedSell >= threshold && normalizedSell > normalizedBuy) {
       finalSignal = this.buildSignal(symbol, 'SELL', normalizedSell, votes);
       feed.push(
         'STRATEGY',
@@ -411,9 +411,8 @@ export class StrategyEngine {
     const isProfitable = result.pnl > 0;
     const isBreakeven = result.pnl === 0;
 
-    const strats = result.contributingStrategies.length > 0
-      ? result.contributingStrategies
-      : ['engine_vote'];
+    const strats =
+      result.contributingStrategies.length > 0 ? result.contributingStrategies : ['engine_vote'];
     for (const s of strats) {
       const perf = this.strategyPerformances.get(s);
       if (!perf) continue;

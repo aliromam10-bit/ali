@@ -96,7 +96,10 @@ export const defaultTradingConfig: TradingConfig = {
     { name: 'rsi_divergence', weight: 1.0 },
     { name: 'ema_confluence', weight: 1.2 },
   ],
-  consensusThreshold: 0.55,
+  // Consensus threshold = required share of the *whole* strategy committee
+  // (HOLD votes included) in one direction before a signal fires. 0.30 keeps
+  // demo trading active for learning while blocking lone/weak-directional votes.
+  consensusThreshold: 0.3,
   manipulationSafetyThreshold: 250,
   demo: true,
   demoTrainingTradeTimeoutMs: 1_800_000,
