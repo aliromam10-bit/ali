@@ -122,7 +122,12 @@ async function main() {
   const connector = new BybitConnector(config);
 
   // --- Market Scanner: discovers all tradable  Perpetual Futures ----------
-  const scanner = new MarketScanner(connector, undefined, config.watchlistSymbols, config.allowedSymbols);
+  const scanner = new MarketScanner(
+    connector,
+    undefined,
+    config.watchlistSymbols,
+    config.allowedSymbols,
+  );
   const marketIntelligence = new MarketIntelligence();
   const healthCheck = new HealthCheck();
   const tradeGuard = new TradeGuard();
@@ -262,7 +267,7 @@ async function main() {
       takeProfitPercent: 3,
       feeRate: 0.00055,
       minTrades: 20,
-      minConfidence: 0.8,
+      minConfidence: 0.3,
       maxBarsOpen: 48,
     },
     learningIntervalMs: 10 * 60 * 1000,
@@ -548,8 +553,7 @@ async function main() {
       // Prefer the exchange's authoritative realised PnL. If the WS payload
       // didn't carry it, fall back to computing from the close price (markPrice
       // or avgPrice from the position update, then the live ticker).
-      let rawPnl =
-        typeof evt.realisedPnl === 'number' ? evt.realisedPnl : 0;
+      let rawPnl = typeof evt.realisedPnl === 'number' ? evt.realisedPnl : 0;
       const closePrice =
         evt.markPrice && evt.markPrice > 0
           ? evt.markPrice
@@ -586,7 +590,9 @@ async function main() {
         try {
           const ticker = await connector.fetchTicker(sym);
           exitPrice = Number((ticker as any).last ?? (ticker as any).lastPrice ?? 0);
-        } catch { /* use fallback */ }
+        } catch {
+          /* use fallback */
+        }
       }
       recordClosedTrade(
         sym,
@@ -810,7 +816,12 @@ async function main() {
                 side: pos.side,
               });
               try {
-                const r = await connector.setTradingStop(pos.symbol, pos.stopLoss, pos.takeProfit, pos.side);
+                const r = await connector.setTradingStop(
+                  pos.symbol,
+                  pos.stopLoss,
+                  pos.takeProfit,
+                  pos.side,
+                );
                 startupLog.push(`✓ SL/TP ${r.ok ? 'placed' : 'already set'} for ${pos.symbol}`);
               } catch (e) {
                 logger.warn('Failed to place SL/TP for synced position', {
@@ -886,19 +897,34 @@ async function main() {
             });
             await executor.closePosition(local.symbol, local.side, local.positionSize);
             const ticker = await connector.fetchTicker(local.symbol).catch(() => null);
-            const exitPrice = ticker ? Number((ticker as any).last ?? (ticker as any).lastPrice ?? local.entryPrice) : local.entryPrice;
+            const exitPrice = ticker
+              ? Number((ticker as any).last ?? (ticker as any).lastPrice ?? local.entryPrice)
+              : local.entryPrice;
             const pnl =
               local.side === 'BUY'
                 ? (exitPrice - local.entryPrice) * local.positionSize
                 : (local.entryPrice - exitPrice) * local.positionSize;
-            recordClosedTrade(local.symbol, local.side, local.entryPrice, local.positionSize, exitPrice, pnl, 'stale_close', local.timestamp);
+            recordClosedTrade(
+              local.symbol,
+              local.side,
+              local.entryPrice,
+              local.positionSize,
+              exitPrice,
+              pnl,
+              'stale_close',
+              local.timestamp,
+            );
             riskManager.closePosition(local.symbol, pnl, 'stale_close');
             tradeGuard.closePosition(local.symbol);
             positionMonitor.forget(local.symbol);
             positionContributingStrategies.delete(local.symbol);
             dashboard.setOpenPositions(riskManager.getOpenPositions());
             dashboard.setDailyPnl(riskManager.getDailyPnl());
-            ReasoningFeed.getInstance().push('SYSTEM', `⏰ Stale position closed: ${local.symbol} (age ${(age / 3_600_000).toFixed(1)}h)`, local.symbol);
+            ReasoningFeed.getInstance().push(
+              'SYSTEM',
+              `⏰ Stale position closed: ${local.symbol} (age ${(age / 3_600_000).toFixed(1)}h)`,
+              local.symbol,
+            );
             continue;
           }
         }
@@ -980,7 +1006,12 @@ async function main() {
             try {
               const pos = riskManager.getPosition(p.symbol);
               if (pos && pos.stopLoss && pos.takeProfit) {
-                const r = await connector.setTradingStop(pos.symbol, pos.stopLoss, pos.takeProfit, pos.side);
+                const r = await connector.setTradingStop(
+                  pos.symbol,
+                  pos.stopLoss,
+                  pos.takeProfit,
+                  pos.side,
+                );
                 if (r.ok) {
                   logger.info('SL/TP placed for synced position', { symbol: p.symbol });
                 }
@@ -1634,26 +1665,57 @@ async function main() {
         tradingConfig.demoTrainingTradeTimeoutMs > 0 &&
         Date.now() - lastTradeTimestamp > tradingConfig.demoTrainingTradeTimeoutMs
       ) {
-        const trainingSide = (Date.now() % 2 === 0) ? 'BUY' : 'SELL';
+        const trainingSide = Date.now() % 2 === 0 ? 'BUY' : 'SELL';
         // Close any existing training position on the reference symbol first
         const existingTrainingPos = riskManager.getPosition(referenceSymbol);
         if (existingTrainingPos) {
-          logger.info('Demo training: closing existing position before opening new', { symbol: referenceSymbol, side: existingTrainingPos.side });
+          logger.info('Demo training: closing existing position before opening new', {
+            symbol: referenceSymbol,
+            side: existingTrainingPos.side,
+          });
           // Suppress the WS close handler for this synthetic training close so
           // it is not double-processed, then close WITHOUT feeding the circuit
           // breaker (training trades are ~50/50 noise and must not halt trading).
           markClosed(referenceSymbol);
-          await executor.closePosition(referenceSymbol, existingTrainingPos.side, existingTrainingPos.positionSize);
+          await executor.closePosition(
+            referenceSymbol,
+            existingTrainingPos.side,
+            existingTrainingPos.positionSize,
+          );
           const exitTicker = await connector.fetchTicker(referenceSymbol).catch(() => null);
-          const exitPrice = exitTicker ? Number((exitTicker as any).last ?? (exitTicker as any).lastPrice ?? existingTrainingPos.entryPrice) : existingTrainingPos.entryPrice;
-          const exitPnl = computePnl(existingTrainingPos.side, existingTrainingPos.entryPrice, exitPrice, existingTrainingPos.positionSize);
-          recordClosedTrade(referenceSymbol, existingTrainingPos.side, existingTrainingPos.entryPrice, existingTrainingPos.positionSize, exitPrice, exitPnl, 'demo_training_close');
-          riskManager.closePosition(referenceSymbol, exitPnl, 'demo_training_close', { countTowardRisk: false });
+          const exitPrice = exitTicker
+            ? Number(
+                (exitTicker as any).last ??
+                  (exitTicker as any).lastPrice ??
+                  existingTrainingPos.entryPrice,
+              )
+            : existingTrainingPos.entryPrice;
+          const exitPnl = computePnl(
+            existingTrainingPos.side,
+            existingTrainingPos.entryPrice,
+            exitPrice,
+            existingTrainingPos.positionSize,
+          );
+          recordClosedTrade(
+            referenceSymbol,
+            existingTrainingPos.side,
+            existingTrainingPos.entryPrice,
+            existingTrainingPos.positionSize,
+            exitPrice,
+            exitPnl,
+            'demo_training_close',
+          );
+          riskManager.closePosition(referenceSymbol, exitPnl, 'demo_training_close', {
+            countTowardRisk: false,
+          });
           tradeGuard.closePosition(referenceSymbol);
           positionMonitor.forget(referenceSymbol);
           positionContributingStrategies.delete(referenceSymbol);
           dashboard.setOpenPositions(riskManager.getOpenPositions());
-          logger.info('Demo training: previous position closed', { symbol: referenceSymbol, pnl: exitPnl });
+          logger.info('Demo training: previous position closed', {
+            symbol: referenceSymbol,
+            pnl: exitPnl,
+          });
         }
         try {
           const result = await executor.manualMarketOrder(
@@ -1663,12 +1725,14 @@ async function main() {
           );
           if (result.success) {
             const positions = await connector.fetchOpenPositions();
-            const pos = positions.find(
-              (p) => toCanonicalSymbol(p.symbol) === referenceSymbol,
-            );
+            const pos = positions.find((p) => toCanonicalSymbol(p.symbol) === referenceSymbol);
             if (pos) {
               const config = riskManager.getConfig();
-              const sl = computeStopLossPrice(trainingSide, pos.entryPrice, config.defaultStopLossPercent);
+              const sl = computeStopLossPrice(
+                trainingSide,
+                pos.entryPrice,
+                config.defaultStopLossPercent,
+              );
               const tp = computeTakeProfitPrice(trainingSide, pos.entryPrice, sl);
               const tradeRecord: TradeRecord = {
                 symbol: referenceSymbol,
@@ -1682,24 +1746,28 @@ async function main() {
               riskManager.openPosition(tradeRecord);
               positionEntryTimes.set(referenceSymbol, Date.now());
 
-              executor.placeProtectiveOrders(
-                {
-                  symbol: referenceSymbol,
-                  type: trainingSide,
-                  positionSize: pos.size,
-                  stopLoss: sl,
-                  takeProfit: tp,
-                  riskAmount: 0,
-                  confidence: 0,
-                  strategy: 'demo_training',
-                  reason: 'demo training trade',
-                  timestamp: Date.now(),
-                  metadata: {},
-                },
-                pos.size,
-              ).catch((e) =>
-                logger.warn('Demo training SL/TP placement failed', { error: (e as Error).message }),
-              );
+              executor
+                .placeProtectiveOrders(
+                  {
+                    symbol: referenceSymbol,
+                    type: trainingSide,
+                    positionSize: pos.size,
+                    stopLoss: sl,
+                    takeProfit: tp,
+                    riskAmount: 0,
+                    confidence: 0,
+                    strategy: 'demo_training',
+                    reason: 'demo training trade',
+                    timestamp: Date.now(),
+                    metadata: {},
+                  },
+                  pos.size,
+                )
+                .catch((e) =>
+                  logger.warn('Demo training SL/TP placement failed', {
+                    error: (e as Error).message,
+                  }),
+                );
             }
             // Attribute the training trade to the latest consensus vote so its
             // outcome still feeds the learning engine even though it bypasses the
