@@ -96,6 +96,7 @@ export class BybitRealtime {
   private lastTicker = new Map<string, RealtimeTicker>();
   private lastKlines = new Map<string, RealtimeKline>();
   private subscribedTopics = new Set<string>();
+  private reportedSubscribeFailures = new Set<string>();
   private seenOrderIds = new Set<string>();
   private seenExecutionIds = new Set<string>();
   private apiKey: string;
@@ -234,8 +235,15 @@ export class BybitRealtime {
         onMessage: (msg) => {
           if (msg.success === true && msg.op === 'subscribe') return;
           if (msg.success === false && msg.op === 'subscribe') {
-            logger.error('Subscription failed', { error: msg.ret_msg, topics: msg.args });
-            ReasoningFeed.getInstance().push('DATA', `❌ Subscription failed: ${msg.ret_msg}`);
+            const topics: string[] = Array.isArray(msg.args) ? msg.args : [String(msg.args ?? '')];
+            const key = topics.join(',');
+            if (!this.reportedSubscribeFailures.has(key)) {
+              this.reportedSubscribeFailures.add(key);
+              // Non-fatal: the instrument may simply not exist on this stream
+              // (e.g. USDC perps are not served on the production linear WS).
+              logger.warn('Subscription failed', { error: msg.ret_msg, topics });
+              ReasoningFeed.getInstance().push('DATA', `⚠️ Subscription failed: ${msg.ret_msg}`);
+            }
             return;
           }
 
@@ -348,7 +356,12 @@ export class BybitRealtime {
             return;
           }
           if (msg.success === false && msg.op === 'subscribe') {
-            logger.error('Private subscription failed', { error: msg.ret_msg, topics: msg.args });
+            const topics: string[] = Array.isArray(msg.args) ? msg.args : [String(msg.args ?? '')];
+            const key = topics.join(',');
+            if (!this.reportedSubscribeFailures.has(key)) {
+              this.reportedSubscribeFailures.add(key);
+              logger.warn('Private subscription failed', { error: msg.ret_msg, topics });
+            }
             return;
           }
 
