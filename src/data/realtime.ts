@@ -1,5 +1,5 @@
 import WebSocket from 'ws';
-import { logger } from '../utils';
+import { logger, toBybitSymbol } from '../utils';
 import { ReasoningFeed } from '../reasoning/feed';
 import crypto from 'crypto';
 import { type BybitEnvConfig } from '../config/env';
@@ -129,7 +129,7 @@ export class BybitRealtime {
   getLatestTicker(symbol: string): RealtimeTicker | undefined {
     const t = this.lastTicker.get(symbol);
     if (t) return t;
-    const bare = symbol.replace('/', '').replace(/:.*$/, '');
+    const bare = toBybitSymbol(symbol);
     return this.lastTicker.get(bare);
   }
 

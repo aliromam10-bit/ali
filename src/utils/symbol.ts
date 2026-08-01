@@ -26,9 +26,13 @@ export function isCanonicalSymbol(raw: string): boolean {
 /** Extracts the base asset (e.g. "BTC") from any supported symbol spelling. */
 export function baseFromSymbol(raw: string): string {
   if (!raw) return '';
+  // Canonical perpetual form (BASE/QUOTE:QUOTE) carries the quote coin twice
+  // (as the /quote and the :settle suffix) — take everything before the '/'.
+  const slashIdx = raw.indexOf('/');
+  if (slashIdx > 0) return raw.slice(0, slashIdx);
   const bare = raw.replace(/[:/]/g, '');
-  if (bare.endsWith(QUOTE)) return bare.slice(0, -QUOTE.length);
   if (bare.endsWith('PERP')) return bare.slice(0, -4);
+  if (bare.endsWith(QUOTE)) return bare.slice(0, -QUOTE.length);
   return bare;
 }
 
@@ -45,12 +49,17 @@ export function toCanonicalSymbol(raw: string): string {
   return `${base}/${QUOTE}${SETTLE}`;
 }
 
-/** Converts a canonical symbol to the bare Bybit contract form (BTCUSDT). */
+/**
+ * Converts a canonical symbol to the bare Bybit contract id used by public WS
+ * topics and the v5 REST API. USDT-margined perps use BASEUSDT ids (BTCUSDT),
+ * while USDC-margined perps use BASEPERP ids (BTCPERP).
+ */
 export function toBybitSymbol(raw: string): string {
-  return raw.replace('/', '').replace(/:\w+$/, '');
+  const base = baseFromSymbol(raw);
+  return `${base}${SETTLE_COIN === 'USDC' ? 'PERP' : QUOTE}`;
 }
 
 /** Ensures a canonical perpetual suffix when only the base or bare form is given. */
 export function toPerpSymbol(raw: string): string {
-  return raw.includes(':') ? raw : `${toBybitSymbol(raw)}${SETTLE}`;
+  return raw.includes(':') ? raw : toCanonicalSymbol(raw);
 }

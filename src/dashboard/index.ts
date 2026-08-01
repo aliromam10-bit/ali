@@ -12,7 +12,7 @@ import { type OrderExecutor } from '../execution';
 import { TradeGuard } from '../trade/guard';
 import { type TradeSignal, type StrategyAuditRecord } from '../strategy/types';
 import { type ManipulationReport, type RawCandle } from '../data/types';
-import { logger, computeVwap, QUOTE } from '../utils';
+import { logger, computeVwap, QUOTE, toBybitSymbol } from '../utils';
 import { ReasoningFeed } from '../reasoning/feed';
 import { type FeedMessage } from '../reasoning/types';
 import { BybitRealtime } from '../data/realtime';
@@ -612,7 +612,7 @@ export class DashboardServer {
       logger.info('Wallet update', { totalEquity: wallet.totalEquity });
     });
     this.realtime.connect();
-    const chartSymbol = `BTC${QUOTE}`;
+    const chartSymbol = toBybitSymbol(`BTC/${QUOTE}:${QUOTE}`);
     this.realtime.subscribeTicker(chartSymbol);
     ['1', '3', '5', '15', '30', '60', '240', 'D'].forEach((tf) =>
       this.realtime.subscribeKline(chartSymbol, tf),
@@ -933,6 +933,7 @@ export class DashboardServer {
     const mid = (bid + ask) / 2 || 1;
     const spreadPct = (spread / mid) * 100;
 
+    const btcSymbol = toBybitSymbol(`BTC/${QUOTE}:${QUOTE}`);
     const leverage = this.riskManager.getConfig().leverage || 1;
     const positions = this.openPositions.map((p) => {
       const curPx = price || p.entryPrice;
@@ -969,14 +970,14 @@ export class DashboardServer {
             if (!this.marketIntelligence) return 0;
             const d = this.marketIntelligence.getData();
             if (!d?.openInterest) return 0;
-            const btcOi = d.openInterest[`BTC${QUOTE}`] ?? d.openInterest['BTCUSD'] ?? 0;
+            const btcOi = d.openInterest[btcSymbol] ?? d.openInterest['BTCUSD'] ?? 0;
             return btcOi;
           })(),
           liquidations: (() => {
             if (!this.marketIntelligence) return 0;
             const d = this.marketIntelligence.getData();
             if (!d?.openInterest) return 0;
-            return d.openInterest[`BTC${QUOTE}`] ? Math.round(d.openInterest[`BTC${QUOTE}`] * 0.001) : 0;
+            return d.openInterest[btcSymbol] ? Math.round(d.openInterest[btcSymbol] * 0.001) : 0;
           })(),
           recentTrades: this.recentTrades.slice(0, 20),
           volume24h: tk?.volume24h || 0,
@@ -1384,7 +1385,7 @@ export class DashboardServer {
 
         entryPrice =
           this.ticker?.lastPrice ||
-          this.realtime.getLatestTicker(`BTC${QUOTE}`)?.lastPrice ||
+          this.realtime.getLatestTicker(toBybitSymbol(`BTC/${QUOTE}:${QUOTE}`))?.lastPrice ||
           entryPrice ||
           0;
 
