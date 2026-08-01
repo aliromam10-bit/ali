@@ -240,26 +240,11 @@ export class StrategyEngine {
 
     const fmtName = (s: string): string => {
       const map: Record<string, string> = {
-        ema_crossover: 'EMA Cross',
         macd_crossover: 'MACD Cross',
         rsi_mean_reversion: 'RSI Mom',
         stochastic_momentum: 'Stochastic',
-        roc_momentum: 'ROC',
         bollinger_reversion: 'Bollinger Rev',
-        vwap_reversion: 'VWAP Rev',
-        atr_breakout: 'ATR Breakout',
-        volume_breakout: 'Vol Breakout',
-        multi_timeframe: 'Multi-TF',
-        confirmation_engine: '13-Conf',
-        supertrend: 'SuperTrend',
         hma_crossover: 'HMA Cross',
-        keltner_breakout: 'Keltner',
-        donchian_breakout: 'Donchian',
-        triple_confirmation: 'Triple-Conf',
-        pivot_reversal: 'Pivot Rev',
-        volume_momentum: 'Vol Mom',
-        adaptive_volatility: 'Adapt Vol',
-        rsi_divergence: 'RSI Div',
         ema_confluence: 'EMA Conf',
       };
       return map[s] || s;

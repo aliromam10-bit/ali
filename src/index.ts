@@ -19,18 +19,10 @@ import {
   ema as computeEma,
   sma as computeSma,
 } from './strategy/indicators';
-import { EmaCrossoverStrategy } from './strategy/ema-crossover';
 import { MacdCrossoverStrategy } from './strategy/macd-crossover';
 import { RsiMeanReversionStrategy } from './strategy/rsi-mean-reversion';
 import { StochasticMomentumStrategy } from './strategy/stochastic-momentum';
-import { RocMomentumStrategy } from './strategy/roc-momentum';
 import { BollingerReversionStrategy } from './strategy/bollinger-reversion';
-import { VwapReversionStrategy } from './strategy/vwap-reversion';
-import { AtrBreakoutStrategy } from './strategy/atr-breakout';
-import { VolumeBreakoutStrategy } from './strategy/volume-breakout';
-import { MultiTimeframeConfirmationStrategy } from './strategy/multi-timeframe';
-import { ConfirmationStrategy } from './strategy/confirmations';
-import { CandlePatternStrategy } from './strategy/candle-patterns-strategy';
 import { ChartPatternStrategy } from './strategy/chart-patterns-strategy';
 import { RiskManager } from './risk';
 import { OrderExecutor } from './execution';
@@ -229,18 +221,10 @@ async function main() {
   ); // Check every hour
 
   const strategies = [
-    new EmaCrossoverStrategy(),
     new MacdCrossoverStrategy(),
     new RsiMeanReversionStrategy(),
     new StochasticMomentumStrategy(),
-    new RocMomentumStrategy(),
     new BollingerReversionStrategy(),
-    new VwapReversionStrategy(),
-    new AtrBreakoutStrategy(),
-    new VolumeBreakoutStrategy(),
-    new MultiTimeframeConfirmationStrategy(connector, tradingConfig),
-    new ConfirmationStrategy(),
-    new CandlePatternStrategy(),
     new ChartPatternStrategy(),
     ...libraryStrategies,
   ];

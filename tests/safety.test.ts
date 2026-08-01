@@ -3,7 +3,7 @@ import { RiskManager, computeStopLossPrice, computeTakeProfitPrice } from '../sr
 import { defaultRiskConfig } from '../src/risk/types';
 import { StrategyEngine } from '../src/strategy/engine';
 import { defaultTradingConfig } from '../src/config/trading';
-import { EmaCrossoverStrategy } from '../src/strategy/ema-crossover';
+import { MacdCrossoverStrategy } from '../src/strategy/macd-crossover';
 import { loadConfig, MAX_LEVERAGE } from '../src/config';
 import type { TradeSignal, TradeResult } from '../src/strategy/types';
 
@@ -212,11 +212,11 @@ describe('AI decision engine learning', () => {
   }
 
   it('increases strategy confidence after a win and decreases after a loss', () => {
-    const engine = new StrategyEngine('BTC/USDT:USDT', [new EmaCrossoverStrategy()], {
+    const engine = new StrategyEngine('BTC/USDT:USDT', [new MacdCrossoverStrategy()], {
       ...defaultTradingConfig,
       adaptiveWeightsEnabled: true,
     });
-    const name = 'ema_crossover';
+    const name = 'macd_crossover';
     const before = engine.getStrategyPerformances().find((p) => p.strategy === name)!.confidence;
 
     engine.recordTradeResult(tradeResult(50, [name]));

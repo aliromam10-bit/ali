@@ -17,20 +17,12 @@ import { loadConfig } from '../config';
 import { StrategyEngine } from '../strategy/engine';
 import { defaultTradingConfig } from '../config/trading';
 import {
-  EmaCrossoverStrategy,
   MacdCrossoverStrategy,
   RsiMeanReversionStrategy,
   StochasticMomentumStrategy,
-  RocMomentumStrategy,
   BollingerReversionStrategy,
-  VwapReversionStrategy,
-  AtrBreakoutStrategy,
-  VolumeBreakoutStrategy,
-  MultiTimeframeConfirmationStrategy,
-  CandlePatternStrategy,
   ChartPatternStrategy,
 } from '../strategy';
-import { ConfirmationStrategy } from '../strategy/confirmations';
 import { libraryStrategies } from '../strategy/library';
 import { BacktestRunner } from '../alphapulse/backtest-runner';
 import { walkForwardOptimize } from '../backtest/walk-forward';
@@ -98,23 +90,15 @@ async function main(): Promise<void> {
     takeProfitPercent: 3,
     feeRate: 0.00055,
     minTrades: 20,
-    minConfidence: 0.8,
+    minConfidence: 0.3,
     maxBarsOpen: 48,
   };
 
   const strategies: IStrategy[] = [
-    new EmaCrossoverStrategy(),
     new MacdCrossoverStrategy(),
     new RsiMeanReversionStrategy(),
     new StochasticMomentumStrategy(),
-    new RocMomentumStrategy(),
     new BollingerReversionStrategy(),
-    new VwapReversionStrategy(),
-    new AtrBreakoutStrategy(),
-    new VolumeBreakoutStrategy(),
-    new MultiTimeframeConfirmationStrategy(connector, defaultTradingConfig),
-    new ConfirmationStrategy(),
-    new CandlePatternStrategy(),
     new ChartPatternStrategy(),
     ...libraryStrategies,
   ];

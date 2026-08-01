@@ -4,33 +4,18 @@ export interface StrategyWeight {
 }
 
 export const TREND_STRATEGIES = [
-  'ema_crossover',
   'macd_crossover',
-  'atr_breakout',
-  'multi_timeframe',
-  'roc_momentum',
   'chart_pattern',
-  'supertrend',
   'hma_crossover',
-  'donchian_breakout',
   'ema_confluence',
-  'volume_momentum',
 ];
 export const MEAN_REVERSION_STRATEGIES = [
   'rsi_mean_reversion',
   'bollinger_reversion',
-  'vwap_reversion',
   'stochastic_momentum',
-  'candle_pattern',
   'zscore_reversion',
-  'keltner_breakout',
-  'rsi_divergence',
 ];
-export const VOLATILITY_STRATEGIES = [
-  'keltner_breakout',
-  'adaptive_volatility',
-  'triple_confirmation',
-];
+export const VOLATILITY_STRATEGIES: string[] = [];
 
 export interface TradingConfig {
   strategyWeights: StrategyWeight[];
@@ -67,39 +52,19 @@ export interface TradingConfig {
 
 export const defaultTradingConfig: TradingConfig = {
   strategyWeights: [
-    { name: 'ema_crossover', weight: 0.5 },
+    { name: 'bollinger_reversion', weight: 2.0 },
+    { name: 'chart_pattern', weight: 1.9 },
     { name: 'macd_crossover', weight: 1.8 },
-    { name: 'rsi_mean_reversion', weight: 1.6 },
-    { name: 'stochastic_momentum', weight: 1.5 },
-    { name: 'roc_momentum', weight: 0.3 },
-    { name: 'bollinger_reversion', weight: 0.4 },
-    { name: 'vwap_reversion', weight: 0.5 },
-    { name: 'atr_breakout', weight: 0.2 },
-    { name: 'volume_breakout', weight: 0.4 },
-    { name: 'multi_timeframe', weight: 0.5 },
-    { name: 'confirmation_engine', weight: 0.1 },
-    { name: 'candle_pattern', weight: 0.2 },
-    { name: 'chart_pattern', weight: 2.0 },
-    { name: 'range_breakout', weight: 0.1 },
-    { name: 'zscore_reversion', weight: 1.5 },
-    { name: 'order_flow', weight: 0.3 },
-    { name: 'liquidity_sweep', weight: 0.1 },
-    { name: 'market_structure', weight: 0.2 },
-    { name: 'supertrend', weight: 0.3 },
     { name: 'hma_crossover', weight: 1.7 },
-    { name: 'keltner_breakout', weight: 0.2 },
-    { name: 'donchian_breakout', weight: 0.2 },
-    { name: 'triple_confirmation', weight: 0.2 },
-    { name: 'pivot_reversal', weight: 0.1 },
-    { name: 'volume_momentum', weight: 0.4 },
-    { name: 'adaptive_volatility', weight: 0.2 },
-    { name: 'rsi_divergence', weight: 0.4 },
-    { name: 'ema_confluence', weight: 1.4 },
+    { name: 'stochastic_momentum', weight: 1.6 },
+    { name: 'rsi_mean_reversion', weight: 1.3 },
+    { name: 'zscore_reversion', weight: 1.2 },
+    { name: 'ema_confluence', weight: 1.1 },
   ],
   // Consensus threshold = required share of the *whole* strategy committee
-  // (HOLD votes included) in one direction before a signal fires. With weights
-  // rebalanced toward backtest winners, 0.15 keeps the bot trading on genuine
-  // winner alignment while low-weight losers can no longer push consensus.
+  // (HOLD votes included) in one direction before a signal fires. The committee
+  // now contains only backtest-verified winners, so 0.15 keeps the bot trading
+  // on genuine winner alignment.
   consensusThreshold: 0.15,
   manipulationSafetyThreshold: 250,
   demo: true,
