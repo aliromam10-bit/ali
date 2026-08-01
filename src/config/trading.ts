@@ -103,7 +103,11 @@ export const defaultTradingConfig: TradingConfig = {
   consensusThreshold: 0.15,
   manipulationSafetyThreshold: 250,
   demo: true,
-  demoTrainingTradeTimeoutMs: 1_800_000,
+  // Demo training trades are disabled (0 = off). They opened a random
+  // buy/sell every 30 min, bleeding fees with negative EV and attributing
+  // coin-flip outcomes to real strategies — corrupting learned confidence.
+  // The bot now trades on genuine signal consensus instead.
+  demoTrainingTradeTimeoutMs: 0,
   demoTrainingTradeSize: 0.001,
   adaptiveWeightsEnabled: true,
   multiTimeframe: {
