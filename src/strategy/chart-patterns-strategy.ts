@@ -27,7 +27,8 @@ function detectHeadAndShoulders(highs: Swing[], lows: Swing[]): DetectedPattern 
     const leftShoulder = p1;
     const head = p2;
     const rightShoulder = p3;
-    if (Math.abs(rightShoulder - leftShoulder) / Math.max(leftShoulder, rightShoulder) > 0.2) return null;
+    if (Math.abs(rightShoulder - leftShoulder) / Math.max(leftShoulder, rightShoulder) > 0.2)
+      return null;
     const necklineLows = lows.slice(-4, -2);
     if (necklineLows.length < 2) return null;
     const neckline = Math.min(necklineLows[0].price, necklineLows[1].price);
@@ -49,42 +50,56 @@ function detectInvHeadAndShoulders(highs: Swing[], lows: Swing[]): DetectedPatte
     const leftShoulder = p1;
     const head = p2;
     const rightShoulder = p3;
-    if (Math.abs(rightShoulder - leftShoulder) / Math.max(leftShoulder, rightShoulder) > 0.2) return null;
+    if (Math.abs(rightShoulder - leftShoulder) / Math.max(leftShoulder, rightShoulder) > 0.2)
+      return null;
     const necklineHighs = highs.slice(-4, -2);
     if (necklineHighs.length < 2) return null;
     const neckline = Math.max(necklineHighs[0].price, necklineHighs[1].price);
     const necklineLow = Math.min(necklineHighs[0].price, necklineHighs[1].price);
     if (Math.abs(neckline - necklineLow) / neckline > 0.05) return null;
-    return { side: 'BUY', strength: 0.85, name: 'inv_head_and_shoulders', breakdownPrice: neckline };
+    return {
+      side: 'BUY',
+      strength: 0.85,
+      name: 'inv_head_and_shoulders',
+      breakdownPrice: neckline,
+    };
   }
   return null;
 }
 
-function detectDoubleTop(highs: Swing[]): DetectedPattern | null {
+function detectDoubleTop(highs: Swing[], lows: Swing[]): DetectedPattern | null {
   const h = highs.slice(-4);
   if (h.length < 2) return null;
   const last2 = h.slice(-2);
   const diff = Math.abs(last2[0].price - last2[1].price) / Math.max(last2[0].price, last2[1].price);
   if (diff > 0.03) return null;
-  const betweenLows = highs.filter((s) => s.index > last2[0].index && s.index < last2[1].index).map((s) => s.price);
+  const betweenLows = lows
+    .filter((s) => s.index > last2[0].index && s.index < last2[1].index)
+    .map((s) => s.price);
   if (betweenLows.length === 0) return null;
   const trough = Math.min(...betweenLows);
   return { side: 'SELL', strength: 0.8, name: 'double_top', breakdownPrice: trough };
 }
 
-function detectDoubleBottom(lows: Swing[]): DetectedPattern | null {
+function detectDoubleBottom(lows: Swing[], highs: Swing[]): DetectedPattern | null {
   const l = lows.slice(-4);
   if (l.length < 2) return null;
   const last2 = l.slice(-2);
   const diff = Math.abs(last2[0].price - last2[1].price) / Math.max(last2[0].price, last2[1].price);
   if (diff > 0.03) return null;
-  const betweenHighs = lows.filter((s) => s.index > last2[0].index && s.index < last2[1].index).map((s) => s.price);
+  const betweenHighs = highs
+    .filter((s) => s.index > last2[0].index && s.index < last2[1].index)
+    .map((s) => s.price);
   if (betweenHighs.length === 0) return null;
   const peak = Math.max(...betweenHighs);
   return { side: 'BUY', strength: 0.8, name: 'double_bottom', breakdownPrice: peak };
 }
 
-function detectTriangle(highs: Swing[], lows: Swing[], currentPrice: number): DetectedPattern | null {
+function detectTriangle(
+  highs: Swing[],
+  lows: Swing[],
+  currentPrice: number,
+): DetectedPattern | null {
   const h = highs.slice(-5);
   const l = lows.slice(-5);
   if (h.length < 3 || l.length < 3) return null;
@@ -98,7 +113,12 @@ function detectTriangle(highs: Swing[], lows: Swing[], currentPrice: number): De
   if (hFlat && lSlope > 0.001) {
     const resistance = h[h.length - 1].price;
     if (currentPrice > resistance * 1.005) {
-      return { side: 'BUY', strength: 0.8, name: 'ascending_triangle_breakout', breakdownPrice: resistance };
+      return {
+        side: 'BUY',
+        strength: 0.8,
+        name: 'ascending_triangle_breakout',
+        breakdownPrice: resistance,
+      };
     }
     return { side: 'BUY', strength: 0.5, name: 'ascending_triangle', breakdownPrice: resistance };
   }
@@ -106,7 +126,12 @@ function detectTriangle(highs: Swing[], lows: Swing[], currentPrice: number): De
   if (lFlat && hSlope < -0.001) {
     const support = l[l.length - 1].price;
     if (currentPrice < support * 0.995) {
-      return { side: 'SELL', strength: 0.8, name: 'descending_triangle_breakdown', breakdownPrice: support };
+      return {
+        side: 'SELL',
+        strength: 0.8,
+        name: 'descending_triangle_breakdown',
+        breakdownPrice: support,
+      };
     }
     return { side: 'SELL', strength: 0.5, name: 'descending_triangle', breakdownPrice: support };
   }
@@ -115,26 +140,47 @@ function detectTriangle(highs: Swing[], lows: Swing[], currentPrice: number): De
     const apex = (h[h.length - 1].price + l[l.length - 1].price) / 2;
     const width = Math.abs(h[h.length - 1].price - l[l.length - 1].price);
     if (currentPrice > h[h.length - 1].price && width / apex < 0.05) {
-      return { side: 'BUY', strength: 0.75, name: 'sym_triangle_breakout', breakdownPrice: h[h.length - 1].price };
+      return {
+        side: 'BUY',
+        strength: 0.75,
+        name: 'sym_triangle_breakout',
+        breakdownPrice: h[h.length - 1].price,
+      };
     }
     if (currentPrice < l[l.length - 1].price && width / apex < 0.05) {
-      return { side: 'SELL', strength: 0.75, name: 'sym_triangle_breakdown', breakdownPrice: l[l.length - 1].price };
+      return {
+        side: 'SELL',
+        strength: 0.75,
+        name: 'sym_triangle_breakdown',
+        breakdownPrice: l[l.length - 1].price,
+      };
     }
-    return { side: 'BUY', strength: 0.4, name: 'symmetrical_triangle', breakdownPrice: currentPrice };
+    return {
+      side: 'BUY',
+      strength: 0.4,
+      name: 'symmetrical_triangle',
+      breakdownPrice: currentPrice,
+    };
   }
 
   return null;
 }
 
-function detectFlag(candles: RawCandle[], currentPrice: number, prevPrice: number): DetectedPattern | null {
+function detectFlag(
+  candles: RawCandle[],
+  currentPrice: number,
+  prevPrice: number,
+): DetectedPattern | null {
   if (candles.length < 20) return null;
   const mid = Math.floor(candles.length / 2);
   const firstHalf = candles.slice(0, mid);
   const secondHalf = candles.slice(mid);
 
   const fhMove = firstHalf[firstHalf.length - 1].close - firstHalf[0].open;
-  const shRange = Math.max(...secondHalf.map((c) => c.high)) - Math.min(...secondHalf.map((c) => c.low));
-  const shAvgBody = secondHalf.reduce((s, c) => s + Math.abs(c.close - c.open), 0) / secondHalf.length;
+  const shRange =
+    Math.max(...secondHalf.map((c) => c.high)) - Math.min(...secondHalf.map((c) => c.low));
+  const shAvgBody =
+    secondHalf.reduce((s, c) => s + Math.abs(c.close - c.open), 0) / secondHalf.length;
 
   if (Math.abs(fhMove) / firstHalf[0].open < 0.02) return null;
   if (shRange / Math.abs(fhMove) > 0.5) return null;
@@ -142,14 +188,34 @@ function detectFlag(candles: RawCandle[], currentPrice: number, prevPrice: numbe
 
   if (fhMove > 0) {
     if (currentPrice > secondHalf[secondHalf.length - 1].high) {
-      return { side: 'BUY', strength: 0.8, name: 'bull_flag_breakout', breakdownPrice: currentPrice };
+      return {
+        side: 'BUY',
+        strength: 0.8,
+        name: 'bull_flag_breakout',
+        breakdownPrice: currentPrice,
+      };
     }
-    return { side: 'BUY', strength: 0.55, name: 'bull_flag', breakdownPrice: secondHalf[secondHalf.length - 1].high };
+    return {
+      side: 'BUY',
+      strength: 0.55,
+      name: 'bull_flag',
+      breakdownPrice: secondHalf[secondHalf.length - 1].high,
+    };
   } else {
     if (currentPrice < secondHalf[secondHalf.length - 1].low) {
-      return { side: 'SELL', strength: 0.8, name: 'bear_flag_breakdown', breakdownPrice: currentPrice };
+      return {
+        side: 'SELL',
+        strength: 0.8,
+        name: 'bear_flag_breakdown',
+        breakdownPrice: currentPrice,
+      };
     }
-    return { side: 'SELL', strength: 0.55, name: 'bear_flag', breakdownPrice: secondHalf[secondHalf.length - 1].low };
+    return {
+      side: 'SELL',
+      strength: 0.55,
+      name: 'bear_flag',
+      breakdownPrice: secondHalf[secondHalf.length - 1].low,
+    };
   }
 }
 
@@ -181,10 +247,10 @@ export class ChartPatternStrategy implements IStrategy {
     const ihs = detectInvHeadAndShoulders(swingHighs, swingLows);
     if (ihs) patterns.push(ihs);
 
-    const dt = detectDoubleTop(swingHighs);
+    const dt = detectDoubleTop(swingHighs, swingLows);
     if (dt) patterns.push(dt);
 
-    const db = detectDoubleBottom(swingLows);
+    const db = detectDoubleBottom(swingLows, swingHighs);
     if (db) patterns.push(db);
 
     const tr = detectTriangle(swingHighs, swingLows, currentPrice);
@@ -211,7 +277,8 @@ export class ChartPatternStrategy implements IStrategy {
     const maxStr = Math.max(buyStrength, sellStrength);
     const confidence = clamp((maxStr / Math.max(buyStrength + sellStrength, 1)) * 0.85, 0, 1);
 
-    const nearestBreakdown = side === 'BUY' ? Math.min(...breakdownPrices) : Math.max(...breakdownPrices);
+    const nearestBreakdown =
+      side === 'BUY' ? Math.min(...breakdownPrices) : Math.max(...breakdownPrices);
 
     return {
       type: side,

@@ -74,8 +74,8 @@ export class RangeBreakoutStrategy implements IStrategy {
     const l = lows(data.candles);
     if (c.length < 30) return null;
     const look = 20;
-    const recentH = Math.max(...last(h, look));
-    const recentL = Math.min(...last(l, look));
+    const recentH = Math.max(...last(h, look + 1).slice(0, look));
+    const recentL = Math.min(...last(l, look + 1).slice(0, look));
     const bb = bollinger(c, 20, 2);
     const width = bb.upper[bb.upper.length - 1] - bb.lower[bb.lower.length - 1];
     const mid = bb.middle[bb.middle.length - 1];
@@ -213,10 +213,14 @@ export class SuperTrendStrategy implements IStrategy {
     const prevClose = c[c.length - 2];
     const prevHigh = h[h.length - 2];
     const prevLow = l[l.length - 2];
-    const upperBand = ((prevHigh + prevLow) / 2) + multiplier * atrVal;
-    const lowerBand = ((prevHigh + prevLow) / 2) - multiplier * atrVal;
-    const prevUpper = ((h[h.length - 3] || prevHigh) + (l[l.length - 3] || prevLow)) / 2 + multiplier * (a[a.length - 2] || atrVal);
-    const prevLower = ((h[h.length - 3] || prevHigh) + (l[l.length - 3] || prevLow)) / 2 - multiplier * (a[a.length - 2] || atrVal);
+    const upperBand = (prevHigh + prevLow) / 2 + multiplier * atrVal;
+    const lowerBand = (prevHigh + prevLow) / 2 - multiplier * atrVal;
+    const prevUpper =
+      ((h[h.length - 3] || prevHigh) + (l[l.length - 3] || prevLow)) / 2 +
+      multiplier * (a[a.length - 2] || atrVal);
+    const prevLower =
+      ((h[h.length - 3] || prevHigh) + (l[l.length - 3] || prevLow)) / 2 -
+      multiplier * (a[a.length - 2] || atrVal);
     const trendUp = close > prevLower && prevClose > prevLower;
     const trendDown = close < prevUpper && prevClose < prevUpper;
     if (trendUp && !trendDown && close > upperBand)
@@ -282,13 +286,12 @@ export class KeltnerBreakoutStrategy implements IStrategy {
     const volSma = sma(v, 10);
     if (volSma.length === 0) return null;
     const avgVol = volSma[volSma.length - 1];
-    const volSurge = avgVol > 0 && (v[v.length - 1] / avgVol) > 1.3;
+    const volSurge = avgVol > 0 && v[v.length - 1] / avgVol > 1.3;
     if (price > upper && volSurge)
       return signal('BUY', symbol, this.name, 0.82, 'keltner upper break + volume');
     if (price < lower && volSurge)
       return signal('SELL', symbol, this.name, 0.82, 'keltner lower break + volume');
-    if (price < lower)
-      return signal('BUY', symbol, this.name, 0.65, 'keltner lower band bounce');
+    if (price < lower) return signal('BUY', symbol, this.name, 0.65, 'keltner lower band bounce');
     if (price > upper)
       return signal('SELL', symbol, this.name, 0.65, 'keltner upper band rejection');
     return null;
@@ -307,18 +310,16 @@ export class DonchianBreakoutStrategy implements IStrategy {
     const l = lows(data.candles);
     if (c.length < 30) return null;
     const period = 20;
-    const hh = Math.max(...last(h, period));
-    const ll = Math.min(...last(l, period));
+    const hh = Math.max(...last(h, period + 1).slice(0, period));
+    const ll = Math.min(...last(l, period + 1).slice(0, period));
     const price = c[c.length - 1];
     const prev = c[c.length - 2];
-    const prevH = Math.max(...last(h, period + 1).slice(0, period));
-    const prevL = Math.min(...last(l, period + 1).slice(0, period));
-    if (price > hh && prev <= prevH && hh > ll) {
+    if (price > hh && prev <= hh && hh > ll) {
       const range = (hh - ll) / ll;
       const conf = Math.min(0.85, 0.6 + range * 5);
       return signal('BUY', symbol, this.name, conf, 'donchian upper breakout');
     }
-    if (price < ll && prev >= prevL && hh > ll) {
+    if (price < ll && prev >= ll && hh > ll) {
       const range = (hh - ll) / ll;
       const conf = Math.min(0.85, 0.6 + range * 5);
       return signal('SELL', symbol, this.name, conf, 'donchian lower breakout');
@@ -422,11 +423,11 @@ export class VolumeMomentumStrategy implements IStrategy {
     const curVol = v[v.length - 1];
     const volRatio = avgVol > 0 ? curVol / avgVol : 1;
     if (rocV > 1.5 && prevRoc <= 1.5 && volRatio > 1.2) {
-      const conf = Math.min(0.85, 0.6 + (rocV / 10) + (volRatio - 1) * 0.15);
+      const conf = Math.min(0.85, 0.6 + rocV / 10 + (volRatio - 1) * 0.15);
       return signal('BUY', symbol, this.name, conf, 'volume-confirmed momentum up');
     }
     if (rocV < -1.5 && prevRoc >= -1.5 && volRatio > 1.2) {
-      const conf = Math.min(0.85, 0.6 + (Math.abs(rocV) / 10) + (volRatio - 1) * 0.15);
+      const conf = Math.min(0.85, 0.6 + Math.abs(rocV) / 10 + (volRatio - 1) * 0.15);
       return signal('SELL', symbol, this.name, conf, 'volume-confirmed momentum down');
     }
     return null;
@@ -496,10 +497,20 @@ export class RsiDivergenceStrategy implements IStrategy {
     const prevRsi = r[r.length - 2];
     let buyConf = 0;
     let sellConf = 0;
-    if (price <= priceSwingLow && rsiV > rsiLow && priceSwingLowIdx === rsiLowIdx && rsiV > rsiLow + 3) {
+    if (
+      price <= priceSwingLow &&
+      rsiV > rsiLow &&
+      priceSwingLowIdx === rsiLowIdx &&
+      rsiV > rsiLow + 3
+    ) {
       buyConf = 0.75;
     }
-    if (price >= priceSwingHigh && rsiV < rsiHigh && priceSwingHighIdx === rsiHighIdx && rsiV < rsiHigh - 3) {
+    if (
+      price >= priceSwingHigh &&
+      rsiV < rsiHigh &&
+      priceSwingHighIdx === rsiHighIdx &&
+      rsiV < rsiHigh - 3
+    ) {
       sellConf = 0.75;
     }
     if (price > prevClose && rsiV > prevRsi && rsiV > 50 && rsiV < rsiHigh) {
@@ -508,10 +519,8 @@ export class RsiDivergenceStrategy implements IStrategy {
     if (price < prevClose && rsiV < prevRsi && rsiV < 50 && rsiV > rsiLow) {
       sellConf = Math.max(sellConf, 0.65);
     }
-    if (buyConf > 0)
-      return signal('BUY', symbol, this.name, buyConf, 'RSI divergence bullish');
-    if (sellConf > 0)
-      return signal('SELL', symbol, this.name, sellConf, 'RSI divergence bearish');
+    if (buyConf > 0) return signal('BUY', symbol, this.name, buyConf, 'RSI divergence bullish');
+    if (sellConf > 0) return signal('SELL', symbol, this.name, sellConf, 'RSI divergence bearish');
     return null;
   }
 }
@@ -540,11 +549,11 @@ export class EmaConfluenceStrategy implements IStrategy {
     const bullishAlign = e9v > e21v && e21v > e50v;
     const bearishAlign = e9v < e21v && e21v < e50v;
     if (bullishAlign && price > e9v && prevPrice <= pE9) {
-      const conf = Math.min(0.88, 0.7 + (e9v - e50v) / e50v * 5);
+      const conf = Math.min(0.88, 0.7 + ((e9v - e50v) / e50v) * 5);
       return signal('BUY', symbol, this.name, conf, 'EMA bull confluence');
     }
     if (bearishAlign && price < e9v && prevPrice >= pE9) {
-      const conf = Math.min(0.88, 0.7 + (e50v - e9v) / e50v * 5);
+      const conf = Math.min(0.88, 0.7 + ((e50v - e9v) / e50v) * 5);
       return signal('SELL', symbol, this.name, conf, 'EMA bear confluence');
     }
     return null;

@@ -26,8 +26,8 @@ export class AtrBreakoutStrategy implements IStrategy {
     const currentClose = closes[closes.length - 1];
     const prevClose = closes[closes.length - 2];
 
-    const lookbackHigh = Math.max(...highs.slice(-this.period));
-    const lookbackLow = Math.min(...lows.slice(-this.period));
+    const lookbackHigh = Math.max(...highs.slice(-(this.period + 1), -1));
+    const lookbackLow = Math.min(...lows.slice(-(this.period + 1), -1));
 
     if (currentClose > lookbackHigh && currentClose > prevClose + currentAtr * this.multiplier) {
       return {
