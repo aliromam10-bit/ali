@@ -124,6 +124,11 @@ export class RiskManager {
   private openPositions: TradeRecord[] = [];
   private currentDay: string = '';
   private consecutiveLosses = 0;
+  /** Loss streak at the moment a consecutive-loss halt was triggered. Kept so
+   *  the halt message reports the count that actually caused the halt — the
+   *  live counter resets to 0 on any win while the halt persists
+   *  (haltUntilNextUtcDay), which would otherwise under-report the streak. */
+  private haltLossStreak: number | null = null;
   private halted = false;
   /** Human-readable cause of the current halt, so rejection messages are accurate
    *  (e.g. "consecutive losses" vs "max drawdown"). Null when not halted. */
@@ -188,6 +193,7 @@ export class RiskManager {
     this.killSwitchEngaged = false;
     this.halted = false;
     this.haltReason = null;
+    this.haltLossStreak = null;
     this.resumeDay = null;
     this.feed.push('RISK', '✅ Kill switch disengaged — trading resumed');
     logger.info('Kill switch disengaged');
@@ -211,7 +217,7 @@ export class RiskManager {
         : 'manual reset or next UTC day required';
     switch (this.haltReason) {
       case 'consecutive_losses':
-        return `trading halted after ${this.consecutiveLosses} consecutive losses (${resume})`;
+        return `trading halted after ${this.haltLossStreak ?? this.consecutiveLosses} consecutive losses (${resume})`;
       case 'max_drawdown':
         return `trading halted — max drawdown ${(this.currentDrawdown * 100).toFixed(1)}% breached ${(this.config.maxDrawdownPercent * 100).toFixed(1)}% limit (${resume})`;
       case 'kill_switch':
@@ -512,13 +518,23 @@ export class RiskManager {
     });
   }
 
-  closePosition(symbol: string, realizedPnl: number, exitReason?: string): void {
+  closePosition(
+    symbol: string,
+    realizedPnl: number,
+    exitReason?: string,
+    opts?: { countTowardRisk?: boolean },
+  ): void {
     const idx = this.openPositions.findIndex((p) => p.symbol === symbol);
     if (idx === -1) return;
 
     const [removed] = this.openPositions.splice(idx, 1);
-    this.dailyPnl += realizedPnl;
-    this.updateConsecutiveLosses(realizedPnl);
+    // Synthetic closes (e.g. demo training trades) must not feed the circuit
+    // breaker: they are ~50/50 random, so counting them makes the bot halt on
+    // training noise instead of real signal losses.
+    if (opts?.countTowardRisk !== false) {
+      this.dailyPnl += realizedPnl;
+      this.updateConsecutiveLosses(realizedPnl);
+    }
 
     logTrade({
       event: 'close',
@@ -810,6 +826,7 @@ export class RiskManager {
       if (this.halted && this.haltReason === 'consecutive_losses' && !this.config.haltUntilNextUtcDay) {
         this.halted = false;
         this.haltReason = null;
+        this.haltLossStreak = null;
       }
       return;
     }
@@ -824,6 +841,7 @@ export class RiskManager {
     ) {
       this.halted = true;
       this.haltReason = 'consecutive_losses';
+      this.haltLossStreak = this.consecutiveLosses;
       if (this.config.haltUntilNextUtcDay) {
         this.resumeDay = this.nextUtcDay();
       }
@@ -997,6 +1015,7 @@ export class RiskManager {
     if (this.halted && this.haltReason === 'max_drawdown') {
       this.halted = false;
       this.haltReason = null;
+      this.haltLossStreak = null;
       this.resumeDay = null;
       this.feed.push(
         'RISK',
@@ -1270,6 +1289,7 @@ export class RiskManager {
     if (firstInit) return; // first call only initializes the day marker
     this.dailyPnl = 0;
     this.consecutiveLosses = 0;
+    this.haltLossStreak = null;
     this.halted = false;
     this.haltReason = null;
     this.resumeDay = null;

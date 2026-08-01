@@ -1639,12 +1639,16 @@ async function main() {
         const existingTrainingPos = riskManager.getPosition(referenceSymbol);
         if (existingTrainingPos) {
           logger.info('Demo training: closing existing position before opening new', { symbol: referenceSymbol, side: existingTrainingPos.side });
+          // Suppress the WS close handler for this synthetic training close so
+          // it is not double-processed, then close WITHOUT feeding the circuit
+          // breaker (training trades are ~50/50 noise and must not halt trading).
+          markClosed(referenceSymbol);
           await executor.closePosition(referenceSymbol, existingTrainingPos.side, existingTrainingPos.positionSize);
           const exitTicker = await connector.fetchTicker(referenceSymbol).catch(() => null);
           const exitPrice = exitTicker ? Number((exitTicker as any).last ?? (exitTicker as any).lastPrice ?? existingTrainingPos.entryPrice) : existingTrainingPos.entryPrice;
           const exitPnl = computePnl(existingTrainingPos.side, existingTrainingPos.entryPrice, exitPrice, existingTrainingPos.positionSize);
           recordClosedTrade(referenceSymbol, existingTrainingPos.side, existingTrainingPos.entryPrice, existingTrainingPos.positionSize, exitPrice, exitPnl, 'demo_training_close');
-          riskManager.closePosition(referenceSymbol, exitPnl, 'demo_training_close');
+          riskManager.closePosition(referenceSymbol, exitPnl, 'demo_training_close', { countTowardRisk: false });
           tradeGuard.closePosition(referenceSymbol);
           positionMonitor.forget(referenceSymbol);
           positionContributingStrategies.delete(referenceSymbol);

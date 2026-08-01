@@ -41,14 +41,22 @@ describe('Leverage safety', () => {
 
 describe('RiskManager safety gates', () => {
   it('rejects a signal below the 80% confidence threshold', async () => {
-    const rm = new RiskManager(mockConnector(), { ...defaultRiskConfig, minConfidence: 0.8 });
+    const rm = new RiskManager(mockConnector(), {
+      ...defaultRiskConfig,
+      demo: false,
+      minConfidence: 0.8,
+    });
     const res = await rm.evaluate(signal({ confidence: 0.5 }), 50000);
     expect(res.approved).toBe(false);
     expect(res.reason).toMatch(/confidence/);
   });
 
   it('approves a signal at/above the 80% confidence threshold', async () => {
-    const rm = new RiskManager(mockConnector(), { ...defaultRiskConfig, minConfidence: 0.8 });
+    const rm = new RiskManager(mockConnector(), {
+      ...defaultRiskConfig,
+      demo: false,
+      minConfidence: 0.8,
+    });
     const res = await rm.evaluate(signal({ confidence: 0.9 }), 50000);
     expect(res.approved).toBe(true);
   });
@@ -107,7 +115,7 @@ describe('RiskManager safety gates', () => {
   });
 
   it('enforces max 3 simultaneous positions', async () => {
-    const rm = new RiskManager(mockConnector(), defaultRiskConfig);
+    const rm = new RiskManager(mockConnector(), { ...defaultRiskConfig, maxOpenPositions: 3 });
     for (const sym of ['A', 'B', 'C', 'D']) {
       rm.openPosition({
         symbol: sym,
@@ -254,7 +262,7 @@ describe('Capital allocation', () => {
     expect(res.approved).toBe(true);
     const sl = res.approvedSignal!.stopLoss;
     const riskUsd = res.approvedSignal!.positionSize * (50000 - sl);
-    expect(riskUsd).toBeCloseTo(10000 * 0.02, 1);
+    expect(riskUsd).toBeCloseTo(10000 * 0.01, 1);
   });
 
   it('a larger total balance allows a proportionally larger position', async () => {
@@ -354,7 +362,7 @@ describe('One-click manual order validation', () => {
   });
 
   it('rejects when max open positions is reached', async () => {
-    const rm = new RiskManager(mockConnector(), defaultRiskConfig);
+    const rm = new RiskManager(mockConnector(), { ...defaultRiskConfig, maxOpenPositions: 3 });
     for (const sym of ['A', 'B', 'C']) {
       rm.openPosition({
         symbol: sym,

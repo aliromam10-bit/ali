@@ -70,7 +70,13 @@ function makeConnector(balance: number): BybitConnector {
 }
 
 describe('RiskManager daily loss protection', () => {
-  const config: RiskConfig = { ...defaultRiskConfig, capitalAllocationPercent: 100 };
+  const config: RiskConfig = {
+    ...defaultRiskConfig,
+    capitalAllocationPercent: 100,
+    // Pin the daily-loss ceiling so the 5%-of-allocated assertions below stay
+    // deterministic regardless of the (tunable) production default.
+    maxDailyLoss: 0.05,
+  };
 
   it('never blocks trading when realized daily loss is 0.00 USDT', async () => {
     const rm = new RiskManager(makeConnector(1000), config);
