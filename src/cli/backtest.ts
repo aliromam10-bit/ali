@@ -16,6 +16,22 @@ import { BybitConnector } from '../exchange';
 import { loadConfig } from '../config';
 import { StrategyEngine } from '../strategy/engine';
 import { defaultTradingConfig } from '../config/trading';
+import {
+  EmaCrossoverStrategy,
+  MacdCrossoverStrategy,
+  RsiMeanReversionStrategy,
+  StochasticMomentumStrategy,
+  RocMomentumStrategy,
+  BollingerReversionStrategy,
+  VwapReversionStrategy,
+  AtrBreakoutStrategy,
+  VolumeBreakoutStrategy,
+  MultiTimeframeConfirmationStrategy,
+  CandlePatternStrategy,
+  ChartPatternStrategy,
+} from '../strategy';
+import { ConfirmationStrategy } from '../strategy/confirmations';
+import { libraryStrategies } from '../strategy/library';
 import { BacktestRunner } from '../alphapulse/backtest-runner';
 import { walkForwardOptimize } from '../backtest/walk-forward';
 import { monteCarlo } from '../backtest/monte-carlo';
@@ -86,7 +102,24 @@ async function main(): Promise<void> {
     maxBarsOpen: 48,
   };
 
-  const engine = new StrategyEngine(symbol, [], defaultTradingConfig);
+  const strategies: IStrategy[] = [
+    new EmaCrossoverStrategy(),
+    new MacdCrossoverStrategy(),
+    new RsiMeanReversionStrategy(),
+    new StochasticMomentumStrategy(),
+    new RocMomentumStrategy(),
+    new BollingerReversionStrategy(),
+    new VwapReversionStrategy(),
+    new AtrBreakoutStrategy(),
+    new VolumeBreakoutStrategy(),
+    new MultiTimeframeConfirmationStrategy(connector, defaultTradingConfig),
+    new ConfirmationStrategy(),
+    new CandlePatternStrategy(),
+    new ChartPatternStrategy(),
+    ...libraryStrategies,
+  ];
+
+  const engine = new StrategyEngine(symbol, strategies, defaultTradingConfig);
   const ensemble = new EnsembleStrategyAdapter(engine);
   const runner = new BacktestRunner();
 

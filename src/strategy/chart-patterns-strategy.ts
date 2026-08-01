@@ -68,30 +68,38 @@ function detectInvHeadAndShoulders(highs: Swing[], lows: Swing[]): DetectedPatte
 }
 
 function detectDoubleTop(highs: Swing[], lows: Swing[]): DetectedPattern | null {
-  const h = highs.slice(-4);
-  if (h.length < 2) return null;
+  const h = highs.slice(-6);
+  if (h.length < 3) return null;
   const last2 = h.slice(-2);
+  const peak = Math.max(last2[0].price, last2[1].price);
+  const recentMax = Math.max(...h.map((s) => s.price));
   const diff = Math.abs(last2[0].price - last2[1].price) / Math.max(last2[0].price, last2[1].price);
-  if (diff > 0.03) return null;
+  if (diff > 0.01) return null;
+  if (recentMax - peak > peak * 0.01) return null;
   const betweenLows = lows
     .filter((s) => s.index > last2[0].index && s.index < last2[1].index)
     .map((s) => s.price);
   if (betweenLows.length === 0) return null;
   const trough = Math.min(...betweenLows);
+  if (peak - trough < trough * 0.003) return null;
   return { side: 'SELL', strength: 0.8, name: 'double_top', breakdownPrice: trough };
 }
 
 function detectDoubleBottom(lows: Swing[], highs: Swing[]): DetectedPattern | null {
-  const l = lows.slice(-4);
-  if (l.length < 2) return null;
+  const l = lows.slice(-6);
+  if (l.length < 3) return null;
   const last2 = l.slice(-2);
+  const trough = Math.min(last2[0].price, last2[1].price);
+  const recentMin = Math.min(...l.map((s) => s.price));
   const diff = Math.abs(last2[0].price - last2[1].price) / Math.max(last2[0].price, last2[1].price);
-  if (diff > 0.03) return null;
+  if (diff > 0.01) return null;
+  if (trough - recentMin > trough * 0.01) return null;
   const betweenHighs = highs
     .filter((s) => s.index > last2[0].index && s.index < last2[1].index)
     .map((s) => s.price);
   if (betweenHighs.length === 0) return null;
   const peak = Math.max(...betweenHighs);
+  if (peak - trough < trough * 0.003) return null;
   return { side: 'BUY', strength: 0.8, name: 'double_bottom', breakdownPrice: peak };
 }
 
@@ -120,7 +128,7 @@ function detectTriangle(
         breakdownPrice: resistance,
       };
     }
-    return { side: 'BUY', strength: 0.5, name: 'ascending_triangle', breakdownPrice: resistance };
+    return null;
   }
 
   if (lFlat && hSlope < -0.001) {
@@ -133,7 +141,7 @@ function detectTriangle(
         breakdownPrice: support,
       };
     }
-    return { side: 'SELL', strength: 0.5, name: 'descending_triangle', breakdownPrice: support };
+    return null;
   }
 
   if (hSlope < -0.001 && lSlope > 0.001) {
@@ -155,12 +163,7 @@ function detectTriangle(
         breakdownPrice: l[l.length - 1].price,
       };
     }
-    return {
-      side: 'BUY',
-      strength: 0.4,
-      name: 'symmetrical_triangle',
-      breakdownPrice: currentPrice,
-    };
+    return null;
   }
 
   return null;
@@ -273,7 +276,8 @@ export class ChartPatternStrategy implements IStrategy {
       else sellStrength += p.strength;
     }
 
-    const side = buyStrength >= sellStrength ? 'BUY' : 'SELL';
+    if (buyStrength === sellStrength) return null;
+    const side = buyStrength > sellStrength ? 'BUY' : 'SELL';
     const maxStr = Math.max(buyStrength, sellStrength);
     const confidence = clamp((maxStr / Math.max(buyStrength + sellStrength, 1)) * 0.85, 0, 1);
 
