@@ -160,7 +160,11 @@ export class StrategyEngine {
           perf.confidence = +Math.min(1.5, Math.max(0.05, state.confidence)).toFixed(3);
         }
         if (typeof state.weight === 'number') {
-          perf.weight = +Math.min(2, Math.max(0.1, state.weight)).toFixed(2);
+          // Anchor the live weight to the configured base weight scaled by the
+          // learned confidence, so config rebalancing always takes effect and
+          // learning tunes on top instead of clobbering the config values.
+          const base = this.baseWeightMap.get(name) ?? 1;
+          perf.weight = +Math.min(2, Math.max(0.1, base * perf.confidence)).toFixed(2);
           this.weightMap.set(name, perf.weight);
         }
       }
