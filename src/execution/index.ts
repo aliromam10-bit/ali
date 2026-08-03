@@ -20,6 +20,8 @@ import {
   defaultExecutionConfig,
 } from './types';
 
+export { defaultExecutionConfig };
+
 export class OrderExecutor {
   private readonly connector: BybitConnector;
   private readonly config: ExecutionConfig;

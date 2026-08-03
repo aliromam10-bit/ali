@@ -11,7 +11,7 @@ export interface ExecutionConfig {
 }
 
 export const defaultExecutionConfig: ExecutionConfig = {
-  maxSpreadPercent: 0.1,
+  maxSpreadPercent: 0.2,
   slippageTolerance: 0.05,
   maxOrderSize: 100,
   fillConfirmRetries: 3,

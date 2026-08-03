@@ -25,7 +25,7 @@ import { StochasticMomentumStrategy } from './strategy/stochastic-momentum';
 import { BollingerReversionStrategy } from './strategy/bollinger-reversion';
 import { ChartPatternStrategy } from './strategy/chart-patterns-strategy';
 import { RiskManager } from './risk';
-import { OrderExecutor } from './execution';
+import { OrderExecutor, defaultExecutionConfig } from './execution';
 import { DashboardServer } from './dashboard';
 import { TelegramNotifier } from './notify/telegram';
 import { PositionMonitor } from './position/monitor';
@@ -71,6 +71,8 @@ async function main() {
     minLossToCountConsecutiveUsd:
       Number(process.env.MIN_LOSS_TO_COUNT_CONSECUTIVE_USD) ||
       defaultRiskConfig.minLossToCountConsecutiveUsd,
+    maxSpreadPercent:
+      Number(process.env.MAX_SPREAD_PERCENT) || defaultRiskConfig.maxSpreadPercent,
   };
 
   const minConfidenceLoaded = riskConfig.demo
@@ -127,7 +129,15 @@ async function main() {
   const healthCheck = new HealthCheck();
   const tradeGuard = new TradeGuard();
   const riskManager = new RiskManager(connector, riskConfig);
-  const executor = new OrderExecutor(connector, undefined, tradeGuard);
+  const executor = new OrderExecutor(
+    connector,
+    {
+      ...defaultExecutionConfig,
+      maxSpreadPercent:
+        Number(process.env.MAX_SPREAD_PERCENT) || defaultExecutionConfig.maxSpreadPercent,
+    },
+    tradeGuard,
+  );
   const portfolio = new PortfolioManager(riskManager);
   const telegram = new TelegramNotifier(config.telegram.botToken, config.telegram.chatId);
   const positionMonitor = new PositionMonitor(connector, riskManager);

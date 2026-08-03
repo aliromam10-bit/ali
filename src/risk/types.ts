@@ -96,7 +96,8 @@ export const defaultRiskConfig: RiskConfig = {
   maxPositionValueUsd: 50000,
   leverage: 5,
   minRewardRiskRatio: 1.2,
-  maxSpreadPercent: 0.1,
+  // USDC perp spreads hover ~0.05-0.13%; a 0.1% cap rejected most real entries.
+  maxSpreadPercent: 0.2,
   capitalAllocationPercent: 100,
   haltAfterConsecutiveLosses: 5,
   // Fee/slippage noise on a ~$35k account is ~$0.10/trade; only count closes
