@@ -102,7 +102,10 @@ export const defaultRiskConfig: RiskConfig = {
   maxTradesPerDay: 0,
   maxLosingTradesPerDay: 0,
   demo: true,
-  minConfidenceDemo: 0.3,
+  // Demo minimum confidence relaxed to match the 0.10 committee threshold so
+  // real multi-strategy alignment (ETH ~0.24 sell consensus) actually executes
+  // instead of being rejected as "below 30%".
+  minConfidenceDemo: 0.10,
   minStopPercent: 0.003,
 };
 
