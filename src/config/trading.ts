@@ -63,9 +63,10 @@ export const defaultTradingConfig: TradingConfig = {
   ],
   // Consensus threshold = required share of the *whole* strategy committee
   // (HOLD votes included) in one direction before a signal fires. The committee
-  // now contains only backtest-verified winners, so 0.15 keeps the bot trading
-  // on genuine winner alignment.
-  consensusThreshold: 0.15,
+  // now contains only backtest-verified winners. Lowered to 0.10 so genuine
+  // multi-strategy alignment (e.g. ETH ~0.125 sell consensus) crosses the bar
+  // and actually executes instead of being starved by a too-high cutoff.
+  consensusThreshold: 0.10,
   manipulationSafetyThreshold: 250,
   demo: true,
   // Demo training trades are disabled (0 = off). They opened a random
