@@ -185,6 +185,26 @@ describe('Consecutive-loss circuit breaker', () => {
     expect(rm.getStatus().halted).toBe(false);
     expect(rm.getStatus().consecutiveLosses).toBe(0);
   });
+
+  it('does not count fee/slippage closes below the real-loss threshold toward the halt', async () => {
+    const rm = new RiskManager(mockConnector(), {
+      ...defaultRiskConfig,
+      haltAfterConsecutiveLosses: 3,
+      haltUntilNextUtcDay: true,
+      minLossToCountConsecutiveUsd: 5.0,
+    });
+    openAndClose(rm, -3);
+    openAndClose(rm, -3);
+    openAndClose(rm, -3);
+    expect(rm.getStatus().halted).toBe(false);
+    expect(rm.getStatus().consecutiveLosses).toBe(0);
+
+    openAndClose(rm, -10);
+    openAndClose(rm, -10);
+    openAndClose(rm, -10);
+    expect(rm.getStatus().halted).toBe(true);
+    expect(rm.getStatus().consecutiveLosses).toBe(3);
+  });
 });
 
 describe('AI decision engine learning', () => {

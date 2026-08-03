@@ -68,6 +68,9 @@ async function main() {
     leverage: config.bybit.leverage,
     capitalAllocationPercent: settings.capitalAllocationPercent,
     demo: config.bybit.demo,
+    minLossToCountConsecutiveUsd:
+      Number(process.env.MIN_LOSS_TO_COUNT_CONSECUTIVE_USD) ||
+      defaultRiskConfig.minLossToCountConsecutiveUsd,
   };
 
   const minConfidenceLoaded = riskConfig.demo

@@ -95,6 +95,7 @@ export interface RiskStatus {
   currentDrawdown: number;
   peakEquity: number;
   maxDrawdownPercent: number;
+  minLossToCountConsecutiveUsd: number;
 }
 
 interface MarketContext {
@@ -807,6 +808,7 @@ export class RiskManager {
       currentDrawdown: this.currentDrawdown,
       peakEquity: this.peakEquity,
       maxDrawdownPercent: this.config.maxDrawdownPercent,
+      minLossToCountConsecutiveUsd: this.config.minLossToCountConsecutiveUsd,
     };
   }
 
@@ -832,6 +834,18 @@ export class RiskManager {
     }
 
     if (realizedPnl === 0) return;
+
+    // Real-loss guard: fee/slippage closes (|pnl| below the threshold) must not
+    // feed the consecutive-loss halt — otherwise 5 flattish closes stand the
+    // bot down for a whole day over noise instead of actual market loss. The
+    // full amount still flows into dailyPnl above via closePosition.
+    if (realizedPnl > -this.config.minLossToCountConsecutiveUsd) {
+      logger.info('Consecutive-loss counter skipped (loss below real-loss threshold)', {
+        realizedPnl,
+        minLossToCountConsecutiveUsd: this.config.minLossToCountConsecutiveUsd,
+      });
+      return;
+    }
 
     this.consecutiveLosses += 1;
     this.losingTradesToday += 1;

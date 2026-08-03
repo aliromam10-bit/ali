@@ -23,6 +23,15 @@ export interface RiskConfig {
   capitalAllocationPercent: number;
   /** Halt trading after this many consecutive losing trades... */
   haltAfterConsecutiveLosses: number;
+  /**
+   * A close only counts toward the consecutive-loss streak (and the resulting
+   * halt) once its realized PnL is WORSE than a real loss, i.e. PnL < NEGATIVE
+   * of this USD amount. Absent this guard, fee/slippage-dominated flattish
+   * closes (a few cents on a 35k account) accumulate "5 consecutive losses"
+   * and stand the bot down for a full day over noise instead of market loss.
+   * Daily PnL still accumulates the full amount regardless.
+   */
+  minLossToCountConsecutiveUsd: number;
   /** ...and remain halted until the next UTC day. */
   haltUntilNextUtcDay: boolean;
   /**
@@ -90,6 +99,9 @@ export const defaultRiskConfig: RiskConfig = {
   maxSpreadPercent: 0.1,
   capitalAllocationPercent: 100,
   haltAfterConsecutiveLosses: 5,
+  // Fee/slippage noise on a ~$35k account is ~$0.10/trade; only count closes
+  // that lose at least $1.00 as a "real" loss for the consecutive-loss halt.
+  minLossToCountConsecutiveUsd: 1.0,
   haltUntilNextUtcDay: true,
   dynamicStopLoss: 'fixed',
   atrStopMultiplier: 1.5,
