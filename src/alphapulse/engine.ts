@@ -335,8 +335,15 @@ export class AlphaPulse {
             : (score - floor) / (1 - floor)
           : 1;
       const multiplier = clamp(score < floor ? 0.5 + 0.5 * ratio : 1.0 + 0.5 * ratio, 0.5, 1.5);
+      // Anchor the adjustment to the *configured base weight* so repeated
+      // learning cycles can never decay a strategy's weight down to the 0.15
+      // vote cutoff (which would stop it from ever voting/learning again).
+      // We only nudge the live weight within ±30% of its base instead of
+      // compounding a 0.5x factor forever.
+      const baseWeight = this.engine.getBaseWeight(m.name) ?? 1;
       const currentWeight = this.engine.getWeight(m.name);
-      const newWeight = +(currentWeight * multiplier).toFixed(2);
+      const anchored = baseWeight + (currentWeight - baseWeight) * multiplier;
+      const newWeight = +(Math.max(0.3, Math.min(2, anchored)).toFixed(2));
       this.engine.setWeight(m.name, newWeight);
     }
   }

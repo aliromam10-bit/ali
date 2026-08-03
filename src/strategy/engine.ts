@@ -89,9 +89,12 @@ export class StrategyEngine {
     return this.enabled.has(name);
   }
 
-  /** Adjust a strategy's consensus weight (used by the autonomous engine). */
+  /** Adjust a strategy's consensus weight (used by the autonomous engine).
+   *  The floor is pinned to the vote cutoff (see evaluate()) so a strategy can
+   *  never be tuned below the point where it stops voting — that would starve
+   *  it of new outcomes and lock its weight at the floor forever. */
   setWeight(name: string, weight: number): void {
-    this.weightMap.set(name, +Math.max(0.1, Math.min(2, weight)).toFixed(2));
+    this.weightMap.set(name, +Math.max(0.15, Math.min(2, weight)).toFixed(2));
     const perf = this.strategyPerformances.get(name);
     if (perf) perf.weight = this.weightMap.get(name)!;
   }
@@ -164,7 +167,7 @@ export class StrategyEngine {
           // learned confidence, so config rebalancing always takes effect and
           // learning tunes on top instead of clobbering the config values.
           const base = this.baseWeightMap.get(name) ?? 1;
-          perf.weight = +Math.min(2, Math.max(0.1, base * perf.confidence)).toFixed(2);
+          perf.weight = +Math.min(2, Math.max(0.15, base * perf.confidence)).toFixed(2);
           this.weightMap.set(name, perf.weight);
         }
       }
