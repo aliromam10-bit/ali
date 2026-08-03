@@ -3,7 +3,10 @@ import { type WhaleTransaction, type WhaleWalletConfig, TOKEN_ADDRESS_MAP } from
 import { KNOWN_EXCHANGE_DEPOSIT_WALLETS } from './wallets';
 
 const ETHERSCAN_API_KEY = process.env.ETHERSCAN_API_KEY ?? '';
-const ETHERSCAN_BASE = 'https://api.etherscan.io/api';
+// Etherscan V1 API is deprecated (returns NOTOK "switch to Etherscan API V2").
+// V2 requires a chainid param and lives under /v2/api.
+const ETHERSCAN_BASE = 'https://api.etherscan.io/v2/api';
+const ETHERSCAN_CHAIN_ID = 1;
 
 interface EtherscanTx {
   hash: string;
@@ -58,7 +61,7 @@ export async function fetchWhaleTransactions(
     }
 
     try {
-      const url = `${ETHERSCAN_BASE}?module=account&action=tokentx&contractaddress=${tokenInfo.address}&address=${wallet.address}&startblock=0&endblock=99999999&sort=desc&apikey=${ETHERSCAN_API_KEY}`;
+      const url = `${ETHERSCAN_BASE}?chainid=${ETHERSCAN_CHAIN_ID}&module=account&action=tokentx&contractaddress=${tokenInfo.address}&address=${wallet.address}&startblock=0&endblock=99999999&sort=desc&apikey=${ETHERSCAN_API_KEY}`;
 
       const response = await fetch(url);
       if (!response.ok) {
