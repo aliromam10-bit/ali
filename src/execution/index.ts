@@ -953,16 +953,19 @@ private async placeMarketOrder(
       const result = await this.connector.setTradingStop(signal.symbol, sl, tp, side);
 
       if (result.ok) {
-        logger.info('Protective orders placed', {
+        const skipped = result.message.includes('no open position');
+        logger.info(skipped ? 'Protective orders skipped — no open position' : 'Protective orders placed', {
           symbol: signal.symbol,
           stopLoss: sl,
           takeProfit: tp,
         });
-        this.feed.push(
-          'EXECUTION',
-          `🛡️ SL $${sl.toFixed(2)} / TP $${tp.toFixed(2)} placed on ${signal.symbol}`,
-          signal.symbol,
-        );
+        if (!skipped) {
+          this.feed.push(
+            'EXECUTION',
+            `🛡️ SL $${sl.toFixed(2)} / TP $${tp.toFixed(2)} placed on ${signal.symbol}`,
+            signal.symbol,
+          );
+        }
         return { slPlaced: true, tpPlaced: true };
       }
 

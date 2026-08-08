@@ -515,6 +515,10 @@ export class BybitConnector {
         logger.info('SL/TP already set (not modified)', { symbol, stopLossPrice, takeProfitPrice });
         return { ok: true, message: `SL ${stopLossPrice} / TP ${takeProfitPrice} already set on ${symbol}` };
       }
+      if (msg.includes('10001') || msg.includes('zero position')) {
+        logger.info('No open position — SL/TP skipped (ccxt)', { symbol });
+        return { ok: true, message: `no open position on ${symbol} — SL/TP skipped` };
+      }
       // If hedge-mode positionIdx fails, retry with one-way mode (positionIdx: 0)
       if (msg.includes('position idx') && msg.includes('not match position mode')) {
         logger.warn('ccxt: one-way mode detected, retrying with positionIdx 0', { symbol, error: msg });
@@ -544,6 +548,10 @@ export class BybitConnector {
         logger.info('SL/TP already set via direct API (not modified)', { symbol, stopLossPrice, takeProfitPrice });
         return { ok: true, message: `SL ${stopLossPrice} / TP ${takeProfitPrice} already set on ${symbol}` };
       }
+      if (json.retCode === 10001 || String(json.retMsg ?? '').includes('zero position')) {
+        logger.info('No open position — SL/TP skipped (direct API)', { symbol });
+        return { ok: true, message: `no open position on ${symbol} — SL/TP skipped` };
+      }
       if (json.retCode !== 0) {
         throw new Error(`API error [${json.retCode}]: ${json.retMsg || JSON.stringify(json)}`);
       }
@@ -555,10 +563,18 @@ export class BybitConnector {
       return await tryDirectApi(idx);
     } catch (err) {
       const msg = (err as Error).message;
+      if (msg.includes('10001') || msg.includes('zero position')) {
+        logger.info('No open position — SL/TP skipped (direct API retry)', { symbol });
+        return { ok: true, message: `no open position on ${symbol} — SL/TP skipped` };
+      }
       if (msg.includes('position idx') && msg.includes('not match position mode')) {
         logger.warn('direct API: one-way mode detected, retrying with positionIdx 0', { symbol, error: msg });
         try { return await tryDirectApi(0); } catch (e2) {
           const msg2 = (e2 as Error).message;
+          if (msg2.includes('10001') || msg2.includes('zero position')) {
+            logger.info('No open position — SL/TP skipped (both positionIdx)', { symbol });
+            return { ok: true, message: `no open position on ${symbol} — SL/TP skipped` };
+          }
           logger.error('setTradingStop failed (both methods, both positionIdx)', { error: msg2 });
           return { ok: false, message: msg2 };
         }
