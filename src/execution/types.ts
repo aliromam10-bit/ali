@@ -12,7 +12,9 @@ export interface ExecutionConfig {
 
 export const defaultExecutionConfig: ExecutionConfig = {
   maxSpreadPercent: 0.2,
-  slippageTolerance: 0.05,
+  // Half-spread is the immediate fill cost of a market order. Tied to the
+  // 0.2% max spread so the slippage check never rejects what the spread check allows.
+  slippageTolerance: 0.1,
   maxOrderSize: 100,
   fillConfirmRetries: 3,
   fillConfirmIntervalMs: 500,

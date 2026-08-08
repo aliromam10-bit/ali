@@ -135,6 +135,8 @@ async function main() {
       ...defaultExecutionConfig,
       maxSpreadPercent:
         Number(process.env.MAX_SPREAD_PERCENT) || defaultExecutionConfig.maxSpreadPercent,
+      slippageTolerance:
+        Number(process.env.MAX_SLIPPAGE_PERCENT) || defaultExecutionConfig.slippageTolerance,
     },
     tradeGuard,
   );
